@@ -343,17 +343,31 @@ async function main() {
   };
 
   console.log("[e2e-wsl] pushing schema...");
-  const push = spawnSync(
-    process.execPath,
-    [
-      path.join(ROOT, "node_modules", "prisma", "build", "index.js"),
-      "db",
-      "push",
-      "--skip-generate",
-    ],
-    { cwd: ROOT, env, stdio: "inherit", windowsHide: true },
-  );
-  if (push.status !== 0) {
+  let push = null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    push = spawnSync(
+      process.execPath,
+      [
+        path.join(ROOT, "node_modules", "prisma", "build", "index.js"),
+        "db",
+        "push",
+        "--skip-generate",
+      ],
+      { cwd: ROOT, env, stdio: "inherit", windowsHide: true },
+    );
+    if (push.status === 0) break;
+
+    const detail = push.error
+      ? String(push.error)
+      : `status=${push.status} signal=${push.signal ?? "none"}`;
+    console.error(`[e2e-wsl] prisma db push attempt ${attempt} failed (${detail})`);
+
+    // Retry only Windows process-launch/crash failures. A normal Prisma
+    // validation or connection error (status 1) is actionable and must stop.
+    if (push.status !== null && push.status !== 139 && push.status !== 3221225477) break;
+    if (attempt < 3) await sleep(1_000);
+  }
+  if (!push || push.status !== 0) {
     throw new Error("prisma db push failed");
   }
 
