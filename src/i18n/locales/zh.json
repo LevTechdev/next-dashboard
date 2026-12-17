@@ -1359,7 +1359,6 @@
     "billingInfoDesc": "您的账单地址和税务信息",
     "billingInfoPlaceholder": "启用付款处理后即可配置账单详情",
     "pdf": "PDF",
-    "pdfDownloadComing": "PDF下载即将推出",
     "manageBilling": "管理账单",
     "portalDesc": "通过 Stripe 客户门户安全地管理您的支付方式、发票和订阅详情。",
     "downgradeToFree": "降级到免费版",
@@ -2544,6 +2543,9 @@
     "ssoNotConfigured": "此邮箱未配置 SSO 连接。",
     "ssoFailed": "无法启动 SSO，请重试。",
     "ssoRedirecting": "正在跳转到您的身份提供商…",
+    "ssoRecentDomains": "最近的 SSO 域",
+    "ssoRecentDomainsShort": "最近",
+    "ssoUseRecentDomain": "使用 {domain}",
     "chooseVerifyTitle": "选择验证方式",
     "chooseVerifyDesc": "您的账户已启用两步验证。选择一种方式完成登录。",
     "useAuthenticator": "使用验证器应用",
@@ -3612,13 +3614,7 @@
       "starter": {
         "name": "入门版",
         "desc": "适合刚刚起步的小型企业。",
-        "features": [
-          "每月最多 100 个订单",
-          "最多 3 名团队成员",
-          "基础分析",
-          "标准导出",
-          "邮件支持"
-        ]
+        "features": ["每月最多 100 个订单", "最多 3 名团队成员", "基础分析", "标准导出", "邮件支持"]
       },
       "professional": {
         "name": "专业版",
@@ -3651,55 +3647,15 @@
       }
     },
     "perMonth": "/月",
-    "compareCols": [
-      "功能",
-      "入门版",
-      "专业版",
-      "企业版"
-    ],
+    "compareCols": ["功能", "入门版", "专业版", "企业版"],
     "compareRows": [
-      [
-        "每月订单",
-        "100",
-        "1,000",
-        "无限"
-      ],
-      [
-        "团队成员",
-        "3",
-        "10",
-        "无限"
-      ],
-      [
-        "分析",
-        "基础",
-        "高级",
-        "高级"
-      ],
-      [
-        "支持",
-        "邮件",
-        "优先",
-        "24/7 专属"
-      ],
-      [
-        "API 访问",
-        "-",
-        "完整",
-        "完整"
-      ],
-      [
-        "自定义导出",
-        "-",
-        "-",
-        "Yes"
-      ],
-      [
-        "RBAC",
-        "-",
-        "Yes",
-        "Yes"
-      ]
+      ["每月订单", "100", "1,000", "无限"],
+      ["团队成员", "3", "10", "无限"],
+      ["分析", "基础", "高级", "高级"],
+      ["支持", "邮件", "优先", "24/7 专属"],
+      ["API 访问", "-", "完整", "完整"],
+      ["自定义导出", "-", "-", "Yes"],
+      ["RBAC", "-", "Yes", "Yes"]
     ],
     "toastPlanNotFound": "未找到套餐，请重试。",
     "toastCheckoutFailed": "结账失败",

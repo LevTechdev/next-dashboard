@@ -1359,7 +1359,6 @@
     "billingInfoDesc": "Alamat penagihan dan informasi pajak Anda",
     "billingInfoPlaceholder": "Detail penagihan dapat dikonfigurasi setelah pemrosesan pembayaran diaktifkan",
     "pdf": "PDF",
-    "pdfDownloadComing": "Unduhan PDF akan segera hadir",
     "manageBilling": "Kelola Tagihan",
     "portalDesc": "Kelola metode pembayaran, faktur, dan detail langganan Anda dengan aman melalui Portal Pelanggan Stripe.",
     "downgradeToFree": "Turun ke Gratis",
@@ -2610,6 +2609,9 @@
     "ssoNotConfigured": "Tidak ada koneksi SSO yang dikonfigurasi untuk email ini.",
     "ssoFailed": "Tidak dapat memulai SSO. Silakan coba lagi.",
     "ssoRedirecting": "Mengalihkan ke penyedia identitas Anda…",
+    "ssoRecentDomains": "Domain SSO terbaru",
+    "ssoRecentDomainsShort": "Terbaru",
+    "ssoUseRecentDomain": "Gunakan {domain}",
     "chooseVerifyTitle": "Pilih cara verifikasi",
     "chooseVerifyDesc": "Akun Anda dilindungi autentikasi dua faktor. Pilih metode untuk menyelesaikan proses masuk.",
     "useAuthenticator": "Gunakan aplikasi autentikator",
@@ -3651,55 +3653,15 @@
       }
     },
     "perMonth": "/bulan",
-    "compareCols": [
-      "Fitur",
-      "Starter",
-      "Profesional",
-      "Enterprise"
-    ],
+    "compareCols": ["Fitur", "Starter", "Profesional", "Enterprise"],
     "compareRows": [
-      [
-        "Pesanan Bulanan",
-        "100",
-        "1.000",
-        "Tanpa batas"
-      ],
-      [
-        "Anggota Tim",
-        "3",
-        "10",
-        "Tanpa batas"
-      ],
-      [
-        "Analitik",
-        "Dasar",
-        "Lanjutan",
-        "Lanjutan"
-      ],
-      [
-        "Dukungan",
-        "Email",
-        "Prioritas",
-        "Khusus 24/7"
-      ],
-      [
-        "Akses API",
-        "-",
-        "Penuh",
-        "Penuh"
-      ],
-      [
-        "Ekspor Kustom",
-        "-",
-        "-",
-        "Yes"
-      ],
-      [
-        "RBAC",
-        "-",
-        "Yes",
-        "Yes"
-      ]
+      ["Pesanan Bulanan", "100", "1.000", "Tanpa batas"],
+      ["Anggota Tim", "3", "10", "Tanpa batas"],
+      ["Analitik", "Dasar", "Lanjutan", "Lanjutan"],
+      ["Dukungan", "Email", "Prioritas", "Khusus 24/7"],
+      ["Akses API", "-", "Penuh", "Penuh"],
+      ["Ekspor Kustom", "-", "-", "Yes"],
+      ["RBAC", "-", "Yes", "Yes"]
     ],
     "toastPlanNotFound": "Paket tidak ditemukan. Silakan coba lagi.",
     "toastCheckoutFailed": "Pembayaran gagal",

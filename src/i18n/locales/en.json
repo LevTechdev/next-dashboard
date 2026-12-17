@@ -1359,7 +1359,6 @@
     "billingInfoDesc": "Your billing address and tax information",
     "billingInfoPlaceholder": "Billing details can be configured once payment processing is enabled",
     "pdf": "PDF",
-    "pdfDownloadComing": "PDF download coming soon",
     "manageBilling": "Manage Billing",
     "portalDesc": "Securely manage your payment methods, invoices, and subscription details via the Stripe Customer Portal.",
     "downgradeToFree": "Downgrade to Free",
@@ -2610,6 +2609,9 @@
     "ssoNotConfigured": "No SSO connection is configured for this email.",
     "ssoFailed": "Could not start SSO. Please try again.",
     "ssoRedirecting": "Redirecting to your identity provider…",
+    "ssoRecentDomains": "Recent SSO domains",
+    "ssoRecentDomainsShort": "Recent",
+    "ssoUseRecentDomain": "Use {domain}",
     "chooseVerifyTitle": "Choose how to verify",
     "chooseVerifyDesc": "Your account is protected with two-factor authentication. Pick a method to finish signing in.",
     "useAuthenticator": "Use authenticator app",
@@ -3651,55 +3653,15 @@
       }
     },
     "perMonth": "/month",
-    "compareCols": [
-      "Features",
-      "Starter",
-      "Professional",
-      "Enterprise"
-    ],
+    "compareCols": ["Features", "Starter", "Professional", "Enterprise"],
     "compareRows": [
-      [
-        "Monthly Orders",
-        "100",
-        "1,000",
-        "Unlimited"
-      ],
-      [
-        "Team Members",
-        "3",
-        "10",
-        "Unlimited"
-      ],
-      [
-        "Analytics",
-        "Basic",
-        "Advanced",
-        "Advanced"
-      ],
-      [
-        "Support",
-        "Email",
-        "Priority",
-        "24/7 Dedicated"
-      ],
-      [
-        "API Access",
-        "-",
-        "Full",
-        "Full"
-      ],
-      [
-        "Custom Exports",
-        "-",
-        "-",
-        "Yes"
-      ],
-      [
-        "RBAC",
-        "-",
-        "Yes",
-        "Yes"
-      ]
+      ["Monthly Orders", "100", "1,000", "Unlimited"],
+      ["Team Members", "3", "10", "Unlimited"],
+      ["Analytics", "Basic", "Advanced", "Advanced"],
+      ["Support", "Email", "Priority", "24/7 Dedicated"],
+      ["API Access", "-", "Full", "Full"],
+      ["Custom Exports", "-", "-", "Yes"],
+      ["RBAC", "-", "Yes", "Yes"]
     ],
     "toastPlanNotFound": "Plan not found. Please try again.",
     "toastCheckoutFailed": "Checkout failed",
