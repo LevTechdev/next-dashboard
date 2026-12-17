@@ -81,6 +81,12 @@ dev-live.log
 /playwright-report/
 /test-results/
 
+# local build/scratch directories and probe logs (never commit)
+.tmp/
+/.next-*/
+/api-single-logs/
+/*.log
+
 # file-backed runtime ledgers: local state the app rewrites at runtime, so a
 # commit would just be whichever dev session ran last (never commit)
 /data/auto-payout-cycle.json
