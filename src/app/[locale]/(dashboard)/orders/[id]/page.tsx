@@ -252,7 +252,7 @@ export default function OrderDetailPage() {
             className="gap-1.5"
             onClick={() =>
               window.open(
-                `/api/orders/${id}/invoice?currency=${currency}`,
+                `/api/orders/${id}/invoice?currency=${currency}&format=pdf`,
                 "_blank",
                 "noopener,noreferrer",
               )

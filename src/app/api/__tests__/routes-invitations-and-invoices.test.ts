@@ -255,6 +255,23 @@ describe("Order Invoice Route (/api/orders/[id]/invoice)", () => {
     expect(html).toContain("window.print()");
   });
 
+  it("returns a downloadable PDF when format=pdf is requested", async () => {
+    mockPrisma.order.findUnique.mockResolvedValueOnce(null);
+    const req = new Request("http://localhost:3010/api/orders/ord_missing/invoice?format=pdf");
+    const res = await orderInvoiceRoute.GET(req, {
+      params: Promise.resolve({ id: "ord_missing" }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/pdf");
+    expect(res.headers.get("content-disposition")).toContain(
+      'attachment; filename="invoice-ORD-2026-8942.pdf"',
+    );
+    const pdfBytes = new Uint8Array(await res.arrayBuffer());
+    expect(pdfBytes.byteLength).toBeGreaterThan(1000);
+    expect(new TextDecoder().decode(pdfBytes.slice(0, 5))).toBe("%PDF-");
+  }, 20_000);
+
   it("returns branded HTML invoice with QR code and VAT when order exists", async () => {
     mockPrisma.order.findUnique.mockResolvedValueOnce({
       id: "ord_123",
