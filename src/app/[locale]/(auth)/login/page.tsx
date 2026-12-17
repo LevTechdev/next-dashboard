@@ -34,6 +34,11 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { backupCodeStatus } from "@/lib/backup-code-status";
 import { safeRedirectPath } from "@/lib/safe-redirect";
+import {
+  readRecentSsoDomains,
+  rememberSsoDomain,
+  type RecentSsoDomain,
+} from "@/lib/recent-sso-domains";
 import { toast } from "sonner";
 
 import { useTranslations } from "next-intl";
@@ -108,13 +113,17 @@ function LoginForm() {
   // away, so the button owns its own pending/error state instead of isLoading.
   const [ssoLoading, setSsoLoading] = useState(false);
   const [ssoError, setSsoError] = useState<string | null>(null);
+  const [recentSsoDomains, setRecentSsoDomains] = useState<RecentSsoDomain[]>([]);
   // Which chooser option owns the in-flight request. A single shared flag made
   // BOTH the email-code and passkey cards spin whichever one the user picked.
   const [chooserPending, setChooserPending] = useState<null | "email_otp" | "passkey">(null);
   const [totpRequired, setTotpRequired] = useState(false);
   const [view, setView] = useState("login");
   const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []); // eslint-disable-line react-hooks/set-state-in-effect
+  useEffect(() => {
+    setMounted(true);
+    setRecentSsoDomains(readRecentSsoDomains());
+  }, []);
   // True once the browser proves it can run a WebAuthn ceremony
   // (`navigator.credentials`). Rendering the passwordless button only after
   // this keeps SSR markup stable — the button is client-only by design, so
@@ -253,6 +262,7 @@ function LoginForm() {
         setSsoError(t("ssoFailed"));
         return;
       }
+      setRecentSsoDomains(rememberSsoDomain(address));
       window.location.assign(data.redirectUrl);
     } catch {
       setSsoError(t("ssoFailed"));
@@ -1405,6 +1415,33 @@ function LoginForm() {
                       required
                     />
                   </div>
+
+                  {recentSsoDomains.length > 0 && (
+                    <div
+                      role="group"
+                      aria-label={t("ssoRecentDomains")}
+                      className="flex flex-wrap items-center gap-1.5 md:flex-nowrap"
+                    >
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
+                        <Building2 className="h-3 w-3" aria-hidden />
+                        {t("ssoRecentDomainsShort")}
+                      </span>
+                      {recentSsoDomains.map((entry) => (
+                        <button
+                          key={entry.domain}
+                          type="button"
+                          onClick={() => {
+                            setEmail(entry.email);
+                            setSsoError(null);
+                          }}
+                          aria-label={t("ssoUseRecentDomain", { domain: entry.domain })}
+                          className="inline-flex h-6 shrink-0 items-center rounded-full border border-zinc-200 bg-white px-2 text-[11px] font-medium text-zinc-600 transition-colors hover:border-primary/50 hover:text-primary dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                        >
+                          {entry.domain}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">

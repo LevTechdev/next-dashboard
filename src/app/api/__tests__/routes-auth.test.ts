@@ -2121,7 +2121,7 @@ describe("SAML Login", () => {
       expect(res.status).toBe(404);
     });
 
-    it("returns 500 when SAML init throws", async () => {
+    it("returns a JSON 500 when the IdP rejects the sign-in request", async () => {
       mockResolveConnectionByEmail.mockResolvedValueOnce({
         id: "conn-1",
         entryPoint: "https://idp.example.com/sso",
@@ -2135,6 +2135,7 @@ describe("SAML Login", () => {
       } as unknown as Request;
       const res = await samlLoginRoutes.GET(req);
       expect(res.status).toBe(500);
+      expect((await res.json()).error).toBe("Failed to start SSO");
     });
   });
 });
@@ -2163,9 +2164,10 @@ describe("SAML ACS", () => {
   }
 
   describe("POST", () => {
-    it("returns 400 when SAMLResponse is missing", async () => {
+    it("returns 400 when the IdP cancels the sign-in without a SAMLResponse", async () => {
       const res = await samlAcsRoutes.POST(formDataRequest({ RelayState: "conn-1" }));
       expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe("Invalid SAML response");
     });
 
     it("returns 400 when RelayState is missing", async () => {
@@ -2216,6 +2218,27 @@ describe("SAML ACS", () => {
         formDataRequest({ SAMLResponse: "bad-response", RelayState: "conn-1" }),
       );
       expect(res.status).toBe(401);
+    });
+
+    it("returns 401 when the SAML assertion has expired", async () => {
+      mockPrisma.ssoConnection.findUnique.mockResolvedValueOnce({
+        id: "conn-1",
+        enabled: true,
+        tenantId: "tenant-1",
+        entryPoint: "https://idp.example.com",
+        idpCert: "cert",
+        spIssuer: "next-dashboard",
+      });
+      mockBuildSaml.mockReturnValueOnce({
+        validatePostResponseAsync: vi
+          .fn()
+          .mockRejectedValue(new Error("Invalid assertion: NotOnOrAfter is in the past")),
+      });
+      const res = await samlAcsRoutes.POST(
+        formDataRequest({ SAMLResponse: "expired-response", RelayState: "conn-1" }),
+      );
+      expect(res.status).toBe(401);
+      expect((await res.json()).error).toBe("SAML validation failed");
     });
 
     it("returns 401 when no SAML profile is returned", async () => {

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import LoginPage from "../page";
+import { RECENT_SSO_DOMAINS_KEY } from "@/lib/recent-sso-domains";
 
 const { loginMock, pushMock } = vi.hoisted(() => ({
   loginMock: vi.fn(),
@@ -36,6 +37,9 @@ vi.mock("next-intl", () => {
     passkeyAnyAccount: "Passkey",
     ssoSignIn: "Sign in with enterprise SSO",
     ssoRedirecting: "Redirecting",
+    ssoRecentDomains: "Recent SSO domains",
+    ssoRecentDomainsShort: "Recent",
+    ssoUseRecentDomain: "Use {domain}",
     noAccount: "No account?",
     createOne: "Create one",
     chooseVerifyTitle: "Choose how to verify",
@@ -92,9 +96,31 @@ beforeEach(() => {
   vi.clearAllMocks();
   loginMock.mockReset();
   pushMock.mockReset();
+  window.localStorage.clear();
   Object.defineProperty(window, "PublicKeyCredential", {
     configurable: true,
     value: () => undefined,
+  });
+});
+
+describe("LoginPage recent SSO domains", () => {
+  it("fills the work email when a recent domain is selected", async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(
+      RECENT_SSO_DOMAINS_KEY,
+      JSON.stringify([{ email: "ada@acme.example", domain: "acme.example" }]),
+    );
+
+    render(<LoginPage />);
+
+    const email = await screen.findByPlaceholderText("Email address");
+    await waitFor(() => expect(email).toBeEnabled());
+
+    const pick = await screen.findByRole("button", { name: "Use acme.example" });
+    expect(pick).toHaveTextContent("acme.example");
+    await user.click(pick);
+
+    expect(email).toHaveValue("ada@acme.example");
   });
 });
 
