@@ -9,7 +9,7 @@ import { useAnalytics } from "@/hooks/use-analytics";
 import { XIcon, MenuIcon, ChevronRightIcon } from "lucide-animated";
 import { BarChart3Icon, ShieldIcon, ZapIcon, GlobeIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { StaggerButton } from "@/components/sora-ui/buttons/stagger-button";
+import { MorphingNavMenu } from "@/components/layout/morphing-nav-menu";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useAuth } from "@/hooks/use-auth";
 import { BrandLogo } from "@/components/brand/brand-logo";
@@ -194,24 +194,13 @@ export function MarketingHeader({ scrolled }: { scrolled: boolean }) {
               </div>
             </div>
 
-            {standardNavLinks.map((link) => {
-              const isActive = isLinkActive(link.href);
-              return (
-                <StaggerButton
-                  key={link.href}
-                  href={`/${locale}${link.href}`}
-                  aria-current={isActive ? "page" : undefined}
-                  className={cn(
-                    "relative rounded-lg px-3 py-2 text-[13px] font-medium tracking-[-0.01em] transition-colors duration-200 whitespace-nowrap",
-                    isActive
-                      ? "text-primary bg-primary/10"
-                      : "text-muted-foreground hover:text-foreground hover:bg-black/5 dark:hover:bg-white/5",
-                  )}
-                >
-                  {t(link.labelKey)}
-                </StaggerButton>
-              );
-            })}
+            <MorphingNavMenu
+              items={standardNavLinks.map((link) => ({
+                label: t(link.labelKey),
+                href: `/${locale}${link.href}`,
+                active: isLinkActive(link.href),
+              }))}
+            />
           </nav>
 
           {/* Right Side: Toggles + CTAs */}

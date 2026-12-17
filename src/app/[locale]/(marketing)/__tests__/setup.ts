@@ -159,6 +159,7 @@ vi.mock("framer-motion", () => {
   return {
     motion,
     AnimatePresence: ({ children }: any) => children,
+    useReducedMotion: () => false,
     // ProductStory wraps chapters in <MotionConfig reducedMotion="user">; the
     // mock passes children through (keeps Portal/orchestration no-ops).
     MotionConfig: ({ children }: any) => children,
