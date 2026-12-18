@@ -418,6 +418,7 @@ import * as verifyEmailSendRoutes from "../auth/verify-email/send/route";
 import * as verifyEmailConfirmRoutes from "../auth/verify-email/confirm/route";
 import * as googleRoutes from "../auth/google/route";
 import * as samlLoginRoutes from "../auth/saml/login/route";
+import * as samlDiscoverRoutes from "../auth/saml/discover/route";
 import * as samlAcsRoutes from "../auth/saml/acs/route";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2137,6 +2138,41 @@ describe("SAML Login", () => {
       expect(res.status).toBe(500);
       expect((await res.json()).error).toBe("Failed to start SSO");
     });
+  });
+});
+
+describe("SAML Discovery", () => {
+  it("reports SSO and the provider for a configured domain", async () => {
+    mockResolveConnectionByEmail.mockResolvedValueOnce({ id: "conn-1", name: "Okta" });
+    const req = {
+      url: "http://localhost:3000/api/auth/saml/discover?email=user@acme.com",
+    } as unknown as Request;
+    const res = await samlDiscoverRoutes.GET(req);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toEqual({ domain: "acme.com", sso: true, providerName: "Okta" });
+    expect(mockResolveConnectionByEmail).toHaveBeenCalledWith("user@acme.com");
+  });
+
+  it("reports sso false for an unconfigured domain", async () => {
+    mockResolveConnectionByEmail.mockResolvedValueOnce(null);
+    const req = {
+      url: "http://localhost:3000/api/auth/saml/discover?email=user@other.com",
+    } as unknown as Request;
+    const res = await samlDiscoverRoutes.GET(req);
+    expect(await res.json()).toEqual({ domain: "other.com", sso: false });
+  });
+
+  it("returns no domain for a missing or malformed email", async () => {
+    mockResolveConnectionByEmail.mockClear();
+    for (const url of [
+      "http://localhost:3000/api/auth/saml/discover",
+      "http://localhost:3000/api/auth/saml/discover?email=not-an-email",
+    ]) {
+      const res = await samlDiscoverRoutes.GET({ url } as unknown as Request);
+      expect(await res.json()).toEqual({ domain: null, sso: false });
+    }
+    expect(mockResolveConnectionByEmail).not.toHaveBeenCalled();
   });
 });
 

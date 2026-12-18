@@ -114,6 +114,38 @@ test.describe("SSO / Enterprise settings", () => {
     await expect(signInEmailField(page)).toHaveValue("sso-user@acme.example");
   });
 
+  test("offers one-click SSO when the email domain is discovered", async ({ page }) => {
+    await page.route(/\/api\/auth\/saml\/discover\?/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ domain: "acme.example", sso: true, providerName: "Okta" }),
+      }),
+    );
+    await page.route(/\/api\/auth\/saml\/login\?/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ redirectUrl: "https://idp.sso-login.test/auth" }),
+      }),
+    );
+    await page.route("https://idp.sso-login.test/**", (route) =>
+      route.fulfill({ status: 200, contentType: "text/html", body: "<title>IdP</title>" }),
+    );
+
+    await page.goto("/en/login");
+    await page.waitForLoadState("networkidle");
+    const email = signInEmailField(page);
+    await expect(email).toBeEditable();
+    await email.fill("sso-user@acme.example");
+    await email.blur();
+
+    const discovered = page.getByTestId("sso-discovered");
+    await expect(discovered).toContainText("Your organization uses Okta for single sign-on.");
+    await discovered.getByRole("button", { name: "Continue with Okta" }).click();
+    await expect(page).toHaveURL(/https:\/\/idp\.sso-login\.test\/auth/);
+  });
+
   test.describe("authenticated", () => {
     test.beforeEach(async ({ page }) => {
       await loginAs(page);
@@ -133,12 +165,17 @@ test.describe("SSO / Enterprise settings", () => {
       await dialog
         .getByPlaceholder(/BEGIN CERTIFICATE/)
         .fill("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA");
+      await dialog
+        .getByPlaceholder("acme.com, acme.co.uk")
+        .fill("acme-e2e.example, acme-e2e.co.uk");
       await dialog.getByRole("button", { name: "Save connection", exact: true }).click();
 
       // Dialog closes and the connection renders.
       await expect(dialog).not.toBeVisible();
       await expect(page.getByText("Enabled").first()).toBeVisible();
       await expect(page.getByText("Certificate configured").first()).toBeVisible();
+      await expect(page.getByText("acme-e2e.example", { exact: true }).first()).toBeVisible();
+      await expect(page.getByText("acme-e2e.co.uk", { exact: true }).first()).toBeVisible();
 
       // The SP metadata card is tenant-scoped (admin operates on the default
       // workspace when their session carries no tenant claim).
@@ -217,6 +254,7 @@ async function ensureConfiguredSso(page: Page) {
   await dialog
     .getByPlaceholder(/BEGIN CERTIFICATE/)
     .fill("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA");
+  await dialog.getByPlaceholder("acme.com, acme.co.uk").fill("acme-e2e.example, acme-e2e.co.uk");
   await dialog.getByRole("button", { name: "Save connection", exact: true }).click();
   await expect(page.getByText("Enabled").first()).toBeVisible();
 }

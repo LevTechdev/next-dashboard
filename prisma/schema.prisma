@@ -100,13 +100,11 @@ model SsoConnection {
   entryPoint  String // IdP SSO URL (where AuthnRequests are sent)
   idpCert     String // IdP x509 signing certificate (base64, no PEM headers)
   spIssuer    String // our SP entity id / issuer
-  emailDomain String? // optional domain for IdP discovery by email
+  emailDomains String[] @default([]) // domains for IdP discovery by email
   enabled     Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-
-  @@index([emailDomain])
 }
 
 /// Per-device login session; powers the Active Sessions panel + revocation.

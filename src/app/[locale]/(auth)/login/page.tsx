@@ -34,6 +34,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { backupCodeStatus } from "@/lib/backup-code-status";
 import { safeRedirectPath } from "@/lib/safe-redirect";
+import { emailDomainOf } from "@/lib/sso";
 import {
   readRecentSsoDomains,
   rememberSsoDomain,
@@ -114,6 +115,10 @@ function LoginForm() {
   const [ssoLoading, setSsoLoading] = useState(false);
   const [ssoError, setSsoError] = useState<string | null>(null);
   const [recentSsoDomains, setRecentSsoDomains] = useState<RecentSsoDomain[]>([]);
+  const [discoveredSso, setDiscoveredSso] = useState<{
+    domain: string;
+    providerName: string;
+  } | null>(null);
   // Which chooser option owns the in-flight request. A single shared flag made
   // BOTH the email-code and passkey cards spin whichever one the user picked.
   const [chooserPending, setChooserPending] = useState<null | "email_otp" | "passkey">(null);
@@ -268,6 +273,37 @@ function LoginForm() {
       setSsoError(t("ssoFailed"));
     } finally {
       setSsoLoading(false);
+    }
+  };
+
+  // Domain discovery is a progressive enhancement: when the email domain is
+  // routed to an IdP we surface the provider and a one-click SSO shortcut.
+  const discoverSsoForEmail = async (address: string) => {
+    const domain = emailDomainOf(address);
+    if (!domain) {
+      setDiscoveredSso(null);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/auth/saml/discover?email=${encodeURIComponent(address)}`, {
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) {
+        setDiscoveredSso(null);
+        return;
+      }
+      const data = (await res.json().catch(() => null)) as {
+        sso?: boolean;
+        domain?: string;
+        providerName?: string;
+      } | null;
+      if (data?.sso && data.providerName) {
+        setDiscoveredSso({ domain: data.domain || domain, providerName: data.providerName });
+      } else {
+        setDiscoveredSso(null);
+      }
+    } catch {
+      setDiscoveredSso(null);
     }
   };
 
@@ -1404,7 +1440,11 @@ function LoginForm() {
                       type="email"
                       placeholder={t("emailPlaceholder")}
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        setDiscoveredSso(null);
+                      }}
+                      onBlur={(e) => void discoverSsoForEmail(e.target.value)}
                       // Keep the controlled fields inert until React has hydrated.
                       // A keystroke accepted by the browser before hydration updates
                       // the DOM but not React state, leaving the visible text and the
@@ -1415,6 +1455,25 @@ function LoginForm() {
                       required
                     />
                   </div>
+
+                  {discoveredSso && (
+                    <div
+                      data-testid="sso-discovered"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2"
+                    >
+                      <p className="text-xs text-zinc-600 dark:text-zinc-300">
+                        {t("ssoDiscovered", { provider: discoveredSso.providerName })}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleSsoLogin()}
+                        disabled={ssoLoading}
+                        className="shrink-0 rounded-md px-2 py-1 text-xs font-semibold text-primary hover:bg-primary/10 disabled:opacity-60"
+                      >
+                        {t("ssoContinueWith", { provider: discoveredSso.providerName })}
+                      </button>
+                    </div>
+                  )}
 
                   {recentSsoDomains.length > 0 && (
                     <div

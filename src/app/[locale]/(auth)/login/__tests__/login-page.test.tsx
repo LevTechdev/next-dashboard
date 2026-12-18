@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import LoginPage from "../page";
@@ -40,6 +40,8 @@ vi.mock("next-intl", () => {
     ssoRecentDomains: "Recent SSO domains",
     ssoRecentDomainsShort: "Recent",
     ssoUseRecentDomain: "Use {domain}",
+    ssoDiscovered: "Your organization uses {provider} for single sign-on.",
+    ssoContinueWith: "Continue with {provider}",
     noAccount: "No account?",
     createOne: "Create one",
     chooseVerifyTitle: "Choose how to verify",
@@ -103,6 +105,10 @@ beforeEach(() => {
   });
 });
 
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
 describe("LoginPage recent SSO domains", () => {
   it("fills the work email when a recent domain is selected", async () => {
     const user = userEvent.setup();
@@ -121,6 +127,51 @@ describe("LoginPage recent SSO domains", () => {
     await user.click(pick);
 
     expect(email).toHaveValue("ada@acme.example");
+  });
+});
+
+describe("LoginPage SSO discovery", () => {
+  it("discovers SSO by email domain and continues to the provider", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/auth/saml/discover")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ domain: "acme.example", sso: true, providerName: "Okta" }),
+        } as Response;
+      }
+      if (url.includes("/api/auth/saml/login")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ redirectUrl: "https://idp.test/auth" }),
+        } as Response;
+      }
+      return { ok: false, status: 404, json: async () => ({}) } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<LoginPage />);
+
+    const email = await screen.findByPlaceholderText("Email address");
+    await waitFor(() => expect(email).toBeEnabled());
+
+    await user.type(email, "ada@acme.example");
+    await user.tab();
+
+    expect(
+      await screen.findByText("Your organization uses Okta for single sign-on."),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Continue with Okta" }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).includes("/api/auth/saml/login?email=")),
+      ).toBe(true);
+    });
   });
 });
 

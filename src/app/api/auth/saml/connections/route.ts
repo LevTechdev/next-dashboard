@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/api-guard";
 import { logSecurityEvent } from "@/lib/security-events";
 import { getTenantId } from "@/lib/tenancy";
+import { parseEmailDomains } from "@/lib/sso";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,27 @@ async function effectiveTenantId(session: { user: { tenantId?: string | null } }
   return fallback?.id ?? null;
 }
 
+/** Reject a domain already claimed by a different tenant's SSO connection. */
+async function findDomainConflict(tenantId: string, domains: string[]) {
+  if (domains.length === 0) return null;
+  return prisma.ssoConnection.findFirst({
+    where: { tenantId: { not: tenantId }, emailDomains: { hasSome: domains } },
+    select: { id: true },
+  });
+}
+
+const invalidDomainResponse = (invalid: string[]) =>
+  NextResponse.json(
+    { error: `Invalid email domain: ${invalid.join(", ")}`, code: "INVALID_EMAIL_DOMAIN" },
+    { status: 400 },
+  );
+
+const domainConflictResponse = () =>
+  NextResponse.json(
+    { error: "Email domain is already used by another workspace", code: "EMAIL_DOMAIN_CONFLICT" },
+    { status: 409 },
+  );
+
 /** GET: the caller tenant's SSO connection (IdP cert redacted). ADMIN/AUDITOR. */
 export async function GET(req: Request) {
   const { session, response } = await requirePermission("read", "settings", req);
@@ -41,7 +63,7 @@ export async function GET(req: Request) {
     name: conn.name,
     entryPoint: conn.entryPoint,
     spIssuer: conn.spIssuer,
-    emailDomain: conn.emailDomain,
+    emailDomains: conn.emailDomains ?? [],
     enabled: conn.enabled,
     idpCertConfigured: Boolean(conn.idpCert),
     tenantSlug: tenant?.slug ?? null,
@@ -61,10 +83,20 @@ export async function POST(req: Request) {
   if (!tenantId) return NextResponse.json({ error: "No tenant context" }, { status: 400 });
 
   const body = await req.json();
-  const { name, entryPoint, idpCert, spIssuer, emailDomain, enabled } = body;
+  const { name, entryPoint, idpCert, spIssuer, emailDomains: rawEmailDomains } = body;
   if (!name || !entryPoint) {
     return NextResponse.json({ error: "name and entryPoint are required" }, { status: 400 });
   }
+
+  const rawDomains =
+    rawEmailDomains !== undefined
+      ? rawEmailDomains
+      : body.emailDomain !== undefined
+        ? [body.emailDomain]
+        : [];
+  const { domains: emailDomains, invalid } = parseEmailDomains(rawDomains);
+  if (invalid.length > 0) return invalidDomainResponse(invalid);
+  if (await findDomainConflict(tenantId, emailDomains)) return domainConflictResponse();
 
   let cert = idpCert ? stripPem(idpCert) : "";
   if (!cert) {
@@ -81,8 +113,8 @@ export async function POST(req: Request) {
     entryPoint: String(entryPoint),
     idpCert: cert,
     spIssuer: spIssuer ? String(spIssuer) : "next-dashboard",
-    emailDomain: emailDomain ? String(emailDomain).toLowerCase() : null,
-    enabled: enabled ?? true,
+    emailDomains,
+    enabled: body.enabled ?? true,
   };
 
   const conn = await prisma.ssoConnection.upsert({
@@ -90,7 +122,12 @@ export async function POST(req: Request) {
     update: data,
     create: { tenantId, ...data },
   });
-  return NextResponse.json({ id: conn.id, name: conn.name, enabled: conn.enabled });
+  return NextResponse.json({
+    id: conn.id,
+    name: conn.name,
+    enabled: conn.enabled,
+    emailDomains: conn.emailDomains ?? emailDomains,
+  });
 }
 
 /** PATCH: partial update (e.g. enable/disable toggle). ADMIN only. */
@@ -110,15 +147,19 @@ export async function PATCH(req: Request) {
     name?: string;
     entryPoint?: string;
     spIssuer?: string;
-    emailDomain?: string | null;
+    emailDomains?: string[];
     enabled?: boolean;
   } = {};
   if (typeof body.name === "string" && body.name.trim()) data.name = body.name.trim();
   if (typeof body.entryPoint === "string" && body.entryPoint.trim())
     data.entryPoint = body.entryPoint.trim();
   if (typeof body.spIssuer === "string") data.spIssuer = body.spIssuer.trim() || "next-dashboard";
-  if (body.emailDomain !== undefined) {
-    data.emailDomain = body.emailDomain ? String(body.emailDomain).toLowerCase() : null;
+  if (body.emailDomains !== undefined || body.emailDomain !== undefined) {
+    const rawDomains = body.emailDomains !== undefined ? body.emailDomains : [body.emailDomain];
+    const { domains, invalid } = parseEmailDomains(rawDomains);
+    if (invalid.length > 0) return invalidDomainResponse(invalid);
+    if (await findDomainConflict(tenantId, domains)) return domainConflictResponse();
+    data.emailDomains = domains;
   }
   if (typeof body.enabled === "boolean") data.enabled = body.enabled;
 
@@ -127,7 +168,12 @@ export async function PATCH(req: Request) {
   }
 
   const conn = await prisma.ssoConnection.update({ where: { tenantId }, data });
-  return NextResponse.json({ id: conn.id, name: conn.name, enabled: conn.enabled });
+  return NextResponse.json({
+    id: conn.id,
+    name: conn.name,
+    enabled: conn.enabled,
+    emailDomains: conn.emailDomains ?? data.emailDomains ?? [],
+  });
 }
 
 /** DELETE: remove the caller tenant's SSO connection (disables SSO). ADMIN only. */
