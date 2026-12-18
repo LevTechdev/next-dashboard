@@ -1,6 +1,7 @@
 import "server-only";
 import { SAML } from "@node-saml/node-saml";
 import { prisma } from "@/lib/db";
+import { emailDomainOf } from "@/lib/sso";
 
 const SP_ISSUER_DEFAULT = process.env.SAML_SP_ISSUER || "next-dashboard";
 
@@ -44,9 +45,11 @@ export function buildSaml(conn: SamlConnection, req: Request): SAML {
 
 /** Resolve an enabled SSO connection from an email's domain (IdP discovery). */
 export async function resolveConnectionByEmail(email: string) {
-  const domain = email.split("@")[1]?.toLowerCase();
+  const domain = emailDomainOf(email);
   if (!domain) return null;
-  return prisma.ssoConnection.findFirst({ where: { emailDomain: domain, enabled: true } });
+  return prisma.ssoConnection.findFirst({
+    where: { emailDomains: { has: domain }, enabled: true },
+  });
 }
 
 /** Resolve an enabled SSO connection by tenant slug. */

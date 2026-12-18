@@ -1357,7 +1357,7 @@ function InvoicesTab() {
                                   className={cn("text-xs", inv.status !== "PENDING" && "ml-auto")}
                                   onClick={() =>
                                     window.open(
-                                      `/api/billing/invoices/${inv.id}/download?currency=${currency}`,
+                                      `/api/billing/invoices/${inv.id}/download?currency=${currency}&format=pdf`,
                                       "_blank",
                                     )
                                   }

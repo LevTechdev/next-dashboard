@@ -5,6 +5,12 @@ import { getTenantBranding } from "@/lib/tenant-branding";
 import QRCode from "qrcode";
 import { generateBarcodeSvg } from "@/lib/barcode";
 import { CURRENCIES, toBaseUsd, type SupportedCurrencyCode } from "@/lib/currency";
+import type { InvoicePdfData } from "@/lib/invoice-pdf";
+import {
+  invoicePdfFilename,
+  invoicePdfResponse,
+  isInvoicePdfRequest,
+} from "@/lib/invoice-pdf-request";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +24,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   try {
     const { id } = await params;
     const { searchParams } = new URL(req.url);
+    const wantsPdf = isInvoicePdfRequest(req);
     const isPreview = id === "sample-order-id" || searchParams.get("preview") === "true";
 
     let tenantId: string | null = null;
@@ -362,6 +369,82 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
           : order.status === "SHIPPED"
             ? "#2563eb"
             : "#71717a";
+
+    if (wantsPdf) {
+      const pdfLineItems: InvoicePdfData["lineItems"] =
+        lineItems.length > 0
+          ? lineItems.map((line) => ({
+              description: line.name,
+              sku: line.sku,
+              quantity: line.quantity,
+              unitPrice: toCurrency(line.unitPrice),
+              lineTotal: toCurrency(line.lineTotal),
+            }))
+          : [
+              {
+                description: "Standard Commerce Order",
+                sku: "ORD-STD",
+                quantity: 1,
+                unitPrice: subtotalDisplay,
+                lineTotal: subtotalDisplay,
+              },
+            ];
+
+      const pdfData: InvoicePdfData = {
+        invoiceNumber,
+        issuedAt: order.createdAt,
+        status: order.status || "UNKNOWN",
+        statusTone: isPaid ? "paid" : order.paymentStatus === "PENDING" ? "pending" : "neutral",
+        currency: currencyCode,
+        subtitle: "Enterprise Commerce & Analytics Engine",
+        issuer: {
+          name: companyName,
+          address: invoiceAddress,
+          taxId,
+        },
+        billTo: {
+          name: customerName,
+          email: customerEmail,
+          address:
+            [order.customer?.city, order.customer?.country].filter(Boolean).join(", ") ||
+            shippingAddr,
+        },
+        lineItems: pdfLineItems,
+        subtotal: subtotalDisplay,
+        discount: discountDisplay,
+        tax: taxDisplay,
+        taxLabel,
+        shipping: shippingDisplay,
+        total: grandTotalDisplay,
+        totalLabel: "Total Due / Paid",
+        details: [
+          {
+            label: "Sales channel",
+            value: order.channel?.name || "Direct",
+          },
+        ],
+        payment: {
+          status: order.paymentStatus || "UNKNOWN",
+          method: `${paymentGateway} (${order.paymentMethod || "Online Checkout"})`,
+          reference: gatewayTxId,
+        },
+        fulfillment: {
+          carrier,
+          tracking: trackingCode,
+          address: shippingAddr,
+        },
+        qrDataUrl: showQr ? qrDataUrl : undefined,
+        qrCaption: "Scan to verify this invoice against the order record.",
+        reference: order.id,
+        notes,
+        footer: `Generated automatically by ${companyName}.`,
+        accentColor,
+      };
+
+      const { renderInvoicePdf } = await import("@/lib/invoice-pdf");
+      const pdf = await renderInvoicePdf(pdfData);
+      return invoicePdfResponse(pdf, invoicePdfFilename(invoiceNumber));
+    }
 
     const html = `<!DOCTYPE html>
 <html lang="en">

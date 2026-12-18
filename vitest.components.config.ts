@@ -6,6 +6,12 @@ export default defineConfig({
   plugins: [react()],
   test: {
     globals: true,
+    // This suite creates many jsdom workers; the host can exhaust process
+    // handles and memory when Vitest spawns a fork per test file. Worker
+    // threads avoid that Windows spawn/teardown failure mode while keeping
+    // the suite parallel.
+    maxWorkers: 4,
+    pool: "threads",
     environment: "jsdom",
     // Heavy table pages (orders/products/customers) render slowly under
     // parallel full-suite load and kept tripping the 5s default — 15s gives
@@ -13,7 +19,7 @@ export default defineConfig({
     testTimeout: 15000,
     hookTimeout: 15000,
     include: ["**/__tests__/**/*.test.{ts,tsx}"],
-    exclude: ["**/node_modules/**", "**/my-app/**", "src/app/api/**"],
+    exclude: ["**/node_modules/**", "**/my-app/**", "src/app/api/**", ".tmp/**", ".next*/**"],
     setupFiles: ["./src/app/[locale]/(marketing)/__tests__/setup.ts"],
     css: false,
     server: {

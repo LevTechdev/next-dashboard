@@ -4,6 +4,13 @@ import { requireAuth } from "@/lib/api-guard";
 import QRCode from "qrcode";
 import { CURRENCIES, type SupportedCurrencyCode } from "@/lib/currency";
 import { parseInvoiceSnapshot } from "@/lib/invoice-snapshot";
+import { getTenantBranding } from "@/lib/tenant-branding";
+import type { InvoicePdfData } from "@/lib/invoice-pdf";
+import {
+  invoicePdfFilename,
+  invoicePdfResponse,
+  isInvoicePdfRequest,
+} from "@/lib/invoice-pdf-request";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +24,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (response) return response;
 
   const { id } = await params;
+  const wantsPdf = isInvoicePdfRequest(req);
   const invoice = await prisma.invoice.findUnique({
     where: { id },
     include: {
@@ -105,6 +113,67 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const paymentMethod = invoice.paymentMethod
     ? invoice.paymentMethod.replace(/_/g, " ")
     : "Stripe Recurring Billing";
+
+  if (wantsPdf) {
+    const tenantId =
+      (session.user as { tenantId?: string | null } | undefined)?.tenantId || "default";
+    const branding = getTenantBranding(tenantId);
+
+    const pdfData: InvoicePdfData = {
+      invoiceNumber: invoice.invoiceNumber,
+      issuedAt: invoice.createdAt,
+      dueAt: invoice.periodEnd,
+      status: invoice.status,
+      statusTone: isPaid ? "paid" : invoice.status === "OVERDUE" ? "overdue" : "pending",
+      currency: displayCode,
+      subtitle: "SaaS Subscription Billing & Infrastructure",
+      issuer: {
+        name: branding.brandName,
+        address: branding.invoiceAddress,
+        taxId: branding.taxId,
+      },
+      billTo: {
+        name: invoice.user?.name || "Subscriber",
+        email: invoice.user?.email || "subscriber@example.com",
+      },
+      lineItems: [
+        {
+          description: `${planName} Subscription`,
+          sku: planInterval,
+          quantity: 1,
+          unitPrice: amountInDisplay,
+          lineTotal: amountInDisplay,
+        },
+      ],
+      subtotal,
+      tax,
+      taxLabel: "VAT / PPN (11%)",
+      total: amountInDisplay,
+      totalLabel: "Total Due / Paid",
+      details: [
+        {
+          label: "Billing period",
+          value: `${fmtDate(invoice.periodStart)} — ${fmtDate(invoice.periodEnd)}`,
+        },
+        { label: "Billing cycle", value: planInterval },
+      ],
+      payment: {
+        status: invoice.status,
+        method: paymentMethod,
+        reference: invoice.id,
+      },
+      qrDataUrl,
+      qrCaption: "Scan to verify this invoice against the billing ledger.",
+      reference: invoice.id,
+      notes: branding.invoiceFooterNote,
+      footer: `Generated automatically by ${branding.brandName}.`,
+      accentColor: branding.accentColor,
+    };
+
+    const { renderInvoicePdf } = await import("@/lib/invoice-pdf");
+    const pdf = await renderInvoicePdf(pdfData);
+    return invoicePdfResponse(pdf, invoicePdfFilename(invoice.invoiceNumber));
+  }
 
   const html = `<!DOCTYPE html>
 <html lang="en">

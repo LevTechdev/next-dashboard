@@ -24,7 +24,7 @@ const mockConnection = {
   name: "Okta",
   entryPoint: "https://acme.okta.com/app/next-dashboard/sso/saml",
   spIssuer: "next-dashboard",
-  emailDomain: "acme.com",
+  emailDomains: ["acme.com", "acme.co.uk"],
   enabled: true,
   idpCertConfigured: true,
   tenantSlug: "acme",
@@ -82,6 +82,10 @@ describe("SSO / Enterprise Settings Page", () => {
     expect(screen.getByText("Enabled")).toBeInTheDocument();
     expect(screen.getByText("Certificate configured")).toBeInTheDocument();
     expect(screen.getAllByText("acme.com").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("acme.co.uk")).toBeInTheDocument();
+    expect(
+      screen.getByText("Users on acme.com, acme.co.uk can sign in with SSO."),
+    ).toBeInTheDocument();
     expect(
       screen.getByText("https://acme.okta.com/app/next-dashboard/sso/saml"),
     ).toBeInTheDocument();

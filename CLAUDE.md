@@ -86,3 +86,13 @@ Next.js 16 (App Router, React 19) multi-tenant commercial analytics, billing, an
 - **Routes must distinguish "sent" from "queued".** Responses carry `emailSent` (a transport already accepted it) and `emailQueued` (durable, will be retried), plus `mailMisconfigured: true` when `describeMailConfiguration().warnings` is non-empty. The UI warns on `mailMisconfigured` instead of promising an inbox message; never print a one-time code to the server log when a mailer is configured.
 - **`onboarding@resend.dev` is not a usable sender.** Resend's sandbox address only delivers to the account owner, so the mailer rescues such a send to SMTP (and sends as the authenticated SMTP account, since Gmail rewrites a From it does not own) and logs the fix. Never "solve" a mail problem by pointing the sender back at it.
 - `npm run verify:mail -- you@example.com` prints the resolved transport/sender/warnings and performs one real send (local only; it refuses to run in production). `src/lib/email.ts` classifies failures with `isTransientMailError` — extend that, not the retry loop, when a new provider error needs different handling.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+# This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

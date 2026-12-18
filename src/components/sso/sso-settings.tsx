@@ -30,14 +30,20 @@ import {
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/ui/confirm-provider";
-import { buildAcsUrl, buildMetadataUrl, buildTestLoginUrl, validateSsoForm } from "@/lib/sso";
+import {
+  buildAcsUrl,
+  buildMetadataUrl,
+  buildTestLoginUrl,
+  parseEmailDomains,
+  validateSsoForm,
+} from "@/lib/sso";
 
 interface SsoConnection {
   id: string;
   name: string;
   entryPoint: string;
   spIssuer: string;
-  emailDomain: string | null;
+  emailDomains: string[];
   enabled: boolean;
   idpCertConfigured: boolean;
   tenantSlug: string | null;
@@ -62,7 +68,7 @@ export function SsoSettings() {
   const [formEntryPoint, setFormEntryPoint] = useState("");
   const [formCert, setFormCert] = useState("");
   const [formSpIssuer, setFormSpIssuer] = useState("");
-  const [formEmailDomain, setFormEmailDomain] = useState("");
+  const [formEmailDomains, setFormEmailDomains] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -95,7 +101,7 @@ export function SsoSettings() {
     setFormEntryPoint("");
     setFormCert("");
     setFormSpIssuer("");
-    setFormEmailDomain("");
+    setFormEmailDomains("");
   };
 
   const openCreate = () => {
@@ -109,18 +115,23 @@ export function SsoSettings() {
     setFormEntryPoint(state.conn.entryPoint);
     setFormCert("");
     setFormSpIssuer(state.conn.spIssuer);
-    setFormEmailDomain(state.conn.emailDomain || "");
+    setFormEmailDomains((state.conn.emailDomains ?? []).join(", "));
     setDialogOpen(true);
   };
 
   const handleSave = async () => {
+    const { domains: emailDomains, invalid } = parseEmailDomains(formEmailDomains);
+    if (invalid.length > 0) {
+      toast.error(t("invalidEmailDomain"));
+      return;
+    }
     const errorKey = validateSsoForm(
       {
         name: formName,
         entryPoint: formEntryPoint,
         idpCert: formCert,
         spIssuer: formSpIssuer,
-        emailDomain: formEmailDomain,
+        emailDomains,
       },
       state.status === "ready",
     );
@@ -138,12 +149,18 @@ export function SsoSettings() {
           entryPoint: formEntryPoint.trim(),
           idpCert: formCert.trim(),
           spIssuer: formSpIssuer.trim() || undefined,
-          emailDomain: formEmailDomain.trim() || undefined,
+          emailDomains,
         }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => null);
-        toast.error(err?.error || t("failedToast"));
+        if (res.status === 409 || err?.code === "EMAIL_DOMAIN_CONFLICT") {
+          toast.error(t("domainConflict"));
+        } else if (err?.code === "INVALID_EMAIL_DOMAIN") {
+          toast.error(t("invalidEmailDomain"));
+        } else {
+          toast.error(err?.error || t("failedToast"));
+        }
         return;
       }
       toast.success(t("savedToast"));
@@ -291,8 +308,8 @@ export function SsoSettings() {
                   </div>
                   <p className="text-xs text-gray-500 mt-0.5">
                     {conn.enabled
-                      ? conn.emailDomain
-                        ? t("activeDesc", { domain: conn.emailDomain })
+                      ? conn.emailDomains?.length
+                        ? t("activeDesc", { domain: conn.emailDomains.join(", ") })
                         : t("activeNoDomainDesc")
                       : t("notEnabledDesc")}
                   </p>
@@ -347,9 +364,17 @@ export function SsoSettings() {
                       <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
                         {t("emailDomainLabel")}
                       </p>
-                      <p className="mt-1 text-sm text-gray-900 dark:text-gray-100">
-                        {conn.emailDomain || "—"}
-                      </p>
+                      {conn.emailDomains?.length ? (
+                        <div className="mt-1 flex flex-wrap gap-1.5">
+                          {conn.emailDomains.map((domain) => (
+                            <Badge key={domain} variant="info">
+                              {domain}
+                            </Badge>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="mt-1 text-sm text-gray-900 dark:text-gray-100">—</p>
+                      )}
                     </div>
                     <div className="sm:col-span-2">
                       <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
@@ -510,8 +535,8 @@ export function SsoSettings() {
               <label className="text-sm font-medium mb-1.5 block">{t("emailDomainLabel")}</label>
               <Input
                 placeholder={t("emailDomainPlaceholder")}
-                value={formEmailDomain}
-                onChange={(e) => setFormEmailDomain(e.target.value)}
+                value={formEmailDomains}
+                onChange={(e) => setFormEmailDomains(e.target.value)}
               />
               <p className="text-xs text-gray-400 mt-1">{t("emailDomainHelp")}</p>
             </div>

@@ -22,11 +22,13 @@
     "railway:build": "npx prisma generate && npx next build",
     "railway:start": "npx prisma migrate deploy && node .next/standalone/server.js",
     "test": "vitest run",
+    "test:storybook": "vitest run --config vitest.storybook.config.ts",
     "test:watch": "vitest",
     "test:components": "vitest run --config vitest.components.config.ts",
     "test:api": "vitest run --config vitest.api.config.ts",
     "test:e2e": "playwright test",
     "test:e2e:journey": "playwright test e2e/comprehensive-journey.spec.ts",
+    "test:e2e:wsl": "node scripts/e2e-wsl.mjs",
     "test:e2e:local": "node scripts/e2e-local.mjs test",
     "db:provision:local": "node scripts/e2e-local.mjs db",
     "dev:local": "node scripts/e2e-local.mjs dev",
@@ -61,7 +63,8 @@
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
     "check:null-coercion": "node scripts/audit-null-coercion.mjs",
-    "verify:mail": "npx tsx --tsconfig scripts/tsconfig.e2e.json scripts/verify-mail.ts"
+    "verify:mail": "npx tsx --tsconfig scripts/tsconfig.e2e.json scripts/verify-mail.ts",
+    "fire:orphan-digest": "npx tsx --tsconfig scripts/tsconfig.e2e.json scripts/fire-leaf-orphans-digest.mjs"
   },
   "dependencies": {
     "@ai-sdk/openai": "^4.0.16",
@@ -145,15 +148,15 @@
   },
   "lint-staged": {
     "*.{ts,tsx}": [
-      "eslint --fix",
-      "prettier --write"
+      "node ./node_modules/eslint/bin/eslint.js --fix",
+      "node ./node_modules/prettier/bin/prettier.cjs --write"
     ],
     "*.{mjs,js,jsx}": [
-      "eslint --fix",
-      "prettier --write"
+      "node ./node_modules/eslint/bin/eslint.js --fix",
+      "node ./node_modules/prettier/bin/prettier.cjs --write"
     ],
     "*.css": [
-      "prettier --write"
+      "node ./node_modules/prettier/bin/prettier.cjs --write"
     ]
   },
   "devDependencies": {
@@ -182,8 +185,8 @@
     "@types/react-dom": "^19",
     "@types/three": "^0.185.0",
     "@vitejs/plugin-react": "^4.3.4",
-    "@vitest/browser-playwright": "4.1.10",
-    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/browser-playwright": "^4.1.11",
+    "@vitest/coverage-v8": "^4.1.11",
     "autoprefixer": "^10.5.2",
     "conventional-changelog-conventionalcommits": "^10.2.1",
     "eslint": "^9",

@@ -86,7 +86,7 @@ describe("Team Invitations Route (/api/team/invitations)", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         email: "charlie@company.com",
-        role: "Manager",
+        role: "MANAGER",
         allowedChannels: ["Online Store", "TikTok Shop"],
         expiresInDays: 30,
       }),
@@ -96,7 +96,7 @@ describe("Team Invitations Route (/api/team/invitations)", () => {
     const data = await res.json();
     expect(data.success).toBe(true);
     expect(data.invitation.email).toBe("charlie@company.com");
-    expect(data.invitation.role).toBe("Manager");
+    expect(data.invitation.role).toBe("MANAGER");
     expect(data.invitation.allowedChannels).toEqual(["Online Store", "TikTok Shop"]);
   });
 
@@ -105,11 +105,22 @@ describe("Team Invitations Route (/api/team/invitations)", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        role: "Manager",
+        role: "MANAGER",
       }),
     });
     const res = await invitationsRoute.POST(req);
     expect(res.status).toBe(400);
+  });
+
+  it("POST rejects roles outside the canonical Role model", async () => {
+    const req = new Request("http://localhost:3010/api/team/invitations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "legacy@company.com", role: "OWNER" }),
+    });
+    const res = await invitationsRoute.POST(req);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Unknown role" });
   });
 
   it("POST returns 402 with upgrade hints when the plan seat limit is reached", async () => {
@@ -149,7 +160,7 @@ describe("Team Invitations Route (/api/team/invitations)", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         email: "revoke.me@company.com",
-        role: "Staff",
+        role: "STAFF",
       }),
     });
     const createRes = await invitationsRoute.POST(createReq);
@@ -197,6 +208,25 @@ describe("Team Invitations Route (/api/team/invitations)", () => {
     expect(patchData.invitation.role).toBe("MANAGER");
     expect(patchData.invitation.allowedChannels).toEqual(["Online Store", "Shopify"]);
   });
+
+  it("PATCH rejects roles outside the canonical Role model", async () => {
+    const createReq = new Request("http://localhost:3010/api/team/invitations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "legacy-edit@company.com", role: "STAFF" }),
+    });
+    const createRes = await invitationsRoute.POST(createReq);
+    const created = await createRes.json();
+
+    const patchReq = new Request("http://localhost:3010/api/team/invitations", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: created.invitation.id, role: "VIEWER" }),
+    });
+    const res = await invitationsRoute.PATCH(patchReq);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Unknown role" });
+  });
 });
 
 describe("Order Invoice Route (/api/orders/[id]/invoice)", () => {
@@ -224,6 +254,23 @@ describe("Order Invoice Route (/api/orders/[id]/invoice)", () => {
     expect(html).toContain("ORD-2026-8942");
     expect(html).toContain("window.print()");
   });
+
+  it("returns a downloadable PDF when format=pdf is requested", async () => {
+    mockPrisma.order.findUnique.mockResolvedValueOnce(null);
+    const req = new Request("http://localhost:3010/api/orders/ord_missing/invoice?format=pdf");
+    const res = await orderInvoiceRoute.GET(req, {
+      params: Promise.resolve({ id: "ord_missing" }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/pdf");
+    expect(res.headers.get("content-disposition")).toContain(
+      'attachment; filename="invoice-ORD-2026-8942.pdf"',
+    );
+    const pdfBytes = new Uint8Array(await res.arrayBuffer());
+    expect(pdfBytes.byteLength).toBeGreaterThan(1000);
+    expect(new TextDecoder().decode(pdfBytes.slice(0, 5))).toBe("%PDF-");
+  }, 20_000);
 
   it("returns branded HTML invoice with QR code and VAT when order exists", async () => {
     mockPrisma.order.findUnique.mockResolvedValueOnce({

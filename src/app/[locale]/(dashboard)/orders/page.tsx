@@ -511,7 +511,7 @@ export default function OrdersPage() {
                             size="icon"
                             onClick={() =>
                               window.open(
-                                `/api/orders/${order.id}/invoice?currency=${currency}`,
+                                `/api/orders/${order.id}/invoice?currency=${currency}&format=pdf`,
                                 "_blank",
                               )
                             }
@@ -762,7 +762,7 @@ export default function OrdersPage() {
                   className="gap-2"
                   onClick={() =>
                     window.open(
-                      `/api/orders/${selectedOrder.id}/invoice?currency=${currency}`,
+                      `/api/orders/${selectedOrder.id}/invoice?currency=${currency}&format=pdf`,
                       "_blank",
                     )
                   }
