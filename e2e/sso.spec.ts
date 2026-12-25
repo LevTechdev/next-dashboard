@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { loginAs } from "./helpers";
+import { loginAs, signInEmailField } from "./helpers";
 
 /**
  * SSO / Enterprise settings E2E (src/components/sso/sso-settings.tsx).
@@ -16,6 +16,134 @@ test.describe("SSO / Enterprise settings", () => {
   test("redirects unauthenticated visitors to the login page", async ({ page }) => {
     await page.goto("/en/sso");
     await expect(page).toHaveURL(/\/en\/login/);
+  });
+
+  test("shows an inline SSO error when no connection matches the email", async ({ page }) => {
+    await page.goto("/en/login");
+    await page.waitForLoadState("networkidle");
+    const email = signInEmailField(page);
+    await expect(email).toBeEditable();
+    await email.fill("no-sso@example.invalid");
+
+    await page.getByRole("button", { name: /Sign in with enterprise SSO/i }).click();
+
+    await expect(
+      page
+        .getByRole("alert")
+        .filter({ hasText: "No SSO connection is configured for this email." }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(/\/en\/login/);
+  });
+
+  test("shows a retryable error when the SSO start request fails", async ({ page }) => {
+    await page.route(/\/api\/auth\/saml\/login\?/, (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "IdP unavailable" }),
+      }),
+    );
+
+    await page.goto("/en/login");
+    await page.waitForLoadState("networkidle");
+    const email = signInEmailField(page);
+    await expect(email).toBeEditable();
+    await email.fill("sso-user@acme.example");
+
+    await page.getByRole("button", { name: /Sign in with enterprise SSO/i }).click();
+
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Could not start SSO. Please try again." }),
+    ).toBeVisible();
+    await expect(page).toHaveURL(/\/en\/login/);
+    await expect(page.getByRole("button", { name: /Sign in with enterprise SSO/i })).toBeEnabled();
+  });
+
+  test("hands the browser to the identity provider on a successful SSO start", async ({ page }) => {
+    await page.route(/\/api\/auth\/saml\/login\?/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ redirectUrl: "https://idp.sso-login.test/auth" }),
+      }),
+    );
+    await page.route("https://idp.sso-login.test/**", (route) =>
+      route.fulfill({ status: 200, contentType: "text/html", body: "<title>IdP</title>" }),
+    );
+
+    await page.goto("/en/login");
+    await page.waitForLoadState("networkidle");
+    const email = signInEmailField(page);
+    await expect(email).toBeEditable();
+    await email.fill("sso-user@acme.example");
+
+    const requestPromise = page.waitForRequest((request) =>
+      request.url().includes("/api/auth/saml/login?email="),
+    );
+    await page.getByRole("button", { name: /Sign in with enterprise SSO/i }).click();
+
+    const request = await requestPromise;
+    expect(request.url()).toContain("email=sso-user%40acme.example");
+    expect(request.headers()["accept"]).toContain("application/json");
+    await expect(page).toHaveURL(/https:\/\/idp\.sso-login\.test\/auth/);
+  });
+
+  test("remembers a successful SSO domain and offers it on the next visit", async ({ page }) => {
+    await page.route(/\/api\/auth\/saml\/login\?/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ redirectUrl: "https://idp.sso-login.test/auth" }),
+      }),
+    );
+    await page.route("https://idp.sso-login.test/**", (route) =>
+      route.fulfill({ status: 200, contentType: "text/html", body: "<title>IdP</title>" }),
+    );
+
+    await page.goto("/en/login");
+    await page.waitForLoadState("networkidle");
+    await signInEmailField(page).fill("sso-user@acme.example");
+    await page.getByRole("button", { name: /Sign in with enterprise SSO/i }).click();
+    await expect(page).toHaveURL(/https:\/\/idp\.sso-login\.test\/auth/);
+
+    await page.goto("/en/login");
+    await page.waitForLoadState("networkidle");
+    const pick = page.getByRole("button", { name: "Use acme.example" });
+    await expect(pick).toBeVisible();
+    await pick.click();
+    await expect(signInEmailField(page)).toHaveValue("sso-user@acme.example");
+  });
+
+  test("offers one-click SSO when the email domain is discovered", async ({ page }) => {
+    await page.route(/\/api\/auth\/saml\/discover\?/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ domain: "acme.example", sso: true, providerName: "Okta" }),
+      }),
+    );
+    await page.route(/\/api\/auth\/saml\/login\?/, (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ redirectUrl: "https://idp.sso-login.test/auth" }),
+      }),
+    );
+    await page.route("https://idp.sso-login.test/**", (route) =>
+      route.fulfill({ status: 200, contentType: "text/html", body: "<title>IdP</title>" }),
+    );
+
+    await page.goto("/en/login");
+    await page.waitForLoadState("networkidle");
+    const email = signInEmailField(page);
+    await expect(email).toBeEditable();
+    await email.fill("sso-user@acme.example");
+    await email.blur();
+
+    const discovered = page.getByTestId("sso-discovered");
+    await expect(discovered).toContainText("Your organization uses Okta for single sign-on.");
+    await discovered.getByRole("button", { name: "Continue with Okta" }).click();
+    await expect(page).toHaveURL(/https:\/\/idp\.sso-login\.test\/auth/);
   });
 
   test.describe("authenticated", () => {
@@ -37,12 +165,20 @@ test.describe("SSO / Enterprise settings", () => {
       await dialog
         .getByPlaceholder(/BEGIN CERTIFICATE/)
         .fill("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA");
+      await dialog
+        .getByPlaceholder("acme.com, acme.co.uk")
+        .fill("acme-e2e.example, acme-e2e.co.uk");
       await dialog.getByRole("button", { name: "Save connection", exact: true }).click();
 
       // Dialog closes and the connection renders.
       await expect(dialog).not.toBeVisible();
       await expect(page.getByText("Enabled").first()).toBeVisible();
       await expect(page.getByText("Certificate configured").first()).toBeVisible();
+      await expect(page.getByText("acme-e2e.example", { exact: true }).first()).toBeVisible();
+      await expect(page.getByText("acme-e2e.co.uk", { exact: true }).first()).toBeVisible();
+      await expect(page.getByText("Pending verification").first()).toBeVisible();
+      await expect(page.getByText("_nextdashboard-sso.acme-e2e.example")).toBeVisible();
+      await expect(page.getByText(/nextdashboard-sso-verify=/).first()).toBeVisible();
 
       // The SP metadata card is tenant-scoped (admin operates on the default
       // workspace when their session carries no tenant claim).
@@ -121,6 +257,7 @@ async function ensureConfiguredSso(page: Page) {
   await dialog
     .getByPlaceholder(/BEGIN CERTIFICATE/)
     .fill("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA");
+  await dialog.getByPlaceholder("acme.com, acme.co.uk").fill("acme-e2e.example, acme-e2e.co.uk");
   await dialog.getByRole("button", { name: "Save connection", exact: true }).click();
   await expect(page.getByText("Enabled").first()).toBeVisible();
 }

@@ -3,9 +3,11 @@ import {
   buildAcsUrl,
   buildMetadataUrl,
   buildTestLoginUrl,
+  emailDomainOf,
   isValidEmailDomain,
   isValidHttpUrl,
   normalizeEmailDomain,
+  parseEmailDomains,
   resolveEntityId,
   validateSsoForm,
   type SsoFormInput,
@@ -16,7 +18,7 @@ const valid: SsoFormInput = {
   entryPoint: "https://acme.okta.com/app/next-dashboard/sso/saml",
   idpCert: "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A",
   spIssuer: "next-dashboard",
-  emailDomain: "acme.com",
+  emailDomains: ["acme.com"],
 };
 
 describe("isValidHttpUrl", () => {
@@ -62,10 +64,14 @@ describe("validateSsoForm", () => {
     expect(validateSsoForm({ ...valid, entryPoint: "acme.okta.com" }, false)).toBe("invalidUrl");
   });
 
-  it("validates the optional email domain", () => {
-    expect(validateSsoForm({ ...valid, emailDomain: "not-a-domain" }, false)).toBe(
+  it("validates the optional email domains", () => {
+    expect(validateSsoForm({ ...valid, emailDomains: ["not-a-domain"] }, false)).toBe(
       "invalidEmailDomain",
     );
+    expect(
+      validateSsoForm({ ...valid, emailDomains: ["acme.com", "acme.co.uk"] }, false),
+    ).toBeNull();
+    expect(validateSsoForm({ ...valid, emailDomains: [] }, false)).toBeNull();
   });
 
   it("requires the IdP certificate on first setup", () => {
@@ -118,5 +124,48 @@ describe("normalizeEmailDomain", () => {
   it("trims and lowercases, returning null when blank", () => {
     expect(normalizeEmailDomain("  Acme.COM ")).toBe("acme.com");
     expect(normalizeEmailDomain("   ")).toBeNull();
+  });
+});
+
+describe("emailDomainOf", () => {
+  it("extracts the lowercased domain part of an email", () => {
+    expect(emailDomainOf("Ada@Acme.CO.UK")).toBe("acme.co.uk");
+    expect(emailDomainOf("  user@acme.com  ")).toBe("acme.com");
+  });
+
+  it("returns null for malformed addresses", () => {
+    expect(emailDomainOf("no-at-sign")).toBeNull();
+    expect(emailDomainOf("@acme.com")).toBeNull();
+    expect(emailDomainOf("user@")).toBeNull();
+    expect(emailDomainOf("user@not a domain")).toBeNull();
+  });
+});
+
+describe("parseEmailDomains", () => {
+  it("splits a comma/whitespace-separated list and normalizes/de-duplicates it", () => {
+    expect(parseEmailDomains(" Acme.COM, acme.co.uk ;ACME.com\nops.example ")).toEqual({
+      domains: ["acme.com", "acme.co.uk", "ops.example"],
+      invalid: [],
+    });
+  });
+
+  it("accepts an API array, dropping blanks and duplicates", () => {
+    expect(parseEmailDomains(["", "Acme.com", "  ", "acme.com", "ops.example"])).toEqual({
+      domains: ["acme.com", "ops.example"],
+      invalid: [],
+    });
+  });
+
+  it("reports invalid entries while keeping valid domains", () => {
+    expect(parseEmailDomains(["acme.com", "not-a-domain", "acme.com", "x"])).toEqual({
+      domains: ["acme.com"],
+      invalid: ["not-a-domain", "x"],
+    });
+  });
+
+  it("handles null, undefined and empty input", () => {
+    expect(parseEmailDomains(null)).toEqual({ domains: [], invalid: [] });
+    expect(parseEmailDomains(undefined)).toEqual({ domains: [], invalid: [] });
+    expect(parseEmailDomains("  , ; ")).toEqual({ domains: [], invalid: [] });
   });
 });

@@ -39,6 +39,12 @@ const eslintConfig = defineConfig([
     "my-app/**",
     "scratch/**",
     "update-*.js",
+    // Local scratch/build copies and per-agent skill folders.
+    ".tmp/**",
+    ".claude/**",
+    ".continue/**",
+    ".kiro/**",
+    ".qoder/**",
   ]),
   ...storybook.configs["flat/recommended"],
   {

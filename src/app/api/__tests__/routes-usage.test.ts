@@ -126,7 +126,7 @@ describe("GET /api/usage", () => {
     expect(where.tenantId).toBe("tenant_1");
     expect(new Date(where.createdAt.gte).getDate()).toBe(1);
     expect(new Date(where.createdAt.gte).getHours()).toBe(0);
-    expect(new Date(where.createdAt.lt).getMonth()).toBe(new Date().getMonth() + 1);
+    expect(new Date(where.createdAt.lt).getMonth()).toBe((new Date().getMonth() + 1) % 12);
   });
 
   it("returns null (unlimited) limits for ENTERPRISE", async () => {

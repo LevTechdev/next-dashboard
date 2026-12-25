@@ -772,7 +772,9 @@ describe("SAML Connections", () => {
         name: "Acme SSO",
         entryPoint: "https://idp.acme.com",
         spIssuer: "sp",
-        emailDomain: "acme.com",
+        emailDomains: ["acme.com", "acme.co.uk"],
+        verifiedEmailDomains: ["acme.com"],
+        enforceSso: true,
         enabled: true,
         idpCert: "cert-data",
       });
@@ -780,6 +782,20 @@ describe("SAML Connections", () => {
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body.name).toBe("Acme SSO");
+      expect(body.emailDomains).toEqual(["acme.com", "acme.co.uk"]);
+      expect(body.verifiedEmailDomains).toEqual(["acme.com"]);
+      expect(body.enforceSso).toBe(true);
+      expect(body.verifications).toHaveLength(2);
+      expect(body.verifications[0]).toMatchObject({
+        domain: "acme.com",
+        verified: true,
+        recordName: "_nextdashboard-sso.acme.com",
+      });
+      expect(body.verifications[1]).toMatchObject({
+        domain: "acme.co.uk",
+        verified: false,
+        recordName: "_nextdashboard-sso.acme.co.uk",
+      });
       expect(body.idpCertConfigured).toBe(true);
     });
   });
@@ -812,6 +828,86 @@ describe("SAML Connections", () => {
         }),
       );
       expect(res.status).toBe(200);
+    });
+
+    it("normalizes and de-duplicates email domains", async () => {
+      const res = await samlConnectionsRoutes.POST(
+        mockRequest({
+          name: "Acme SSO",
+          entryPoint: "https://idp.com",
+          idpCert: "cert",
+          emailDomains: ["Acme.com", "acme.co.uk", "acme.com"],
+        }),
+      );
+      expect(res.status).toBe(200);
+      expect((await res.json()).emailDomains).toEqual(["acme.com", "acme.co.uk"]);
+      const create = mockPrisma.ssoConnection.upsert.mock.calls.at(-1)?.[0]?.create;
+      expect(create?.emailDomains).toEqual(["acme.com", "acme.co.uk"]);
+      expect(create?.verifiedEmailDomains).toEqual([]);
+      expect(create?.enforceSso).toBe(false);
+    });
+
+    it("preserves verified domains and enforceSso on connection update", async () => {
+      mockPrisma.ssoConnection.findUnique.mockResolvedValueOnce({
+        id: "sso-1",
+        idpCert: "existing-cert",
+        verifiedEmailDomains: ["acme.com"],
+        enforceSso: true,
+      });
+      const res = await samlConnectionsRoutes.POST(
+        mockRequest({
+          name: "Acme SSO",
+          entryPoint: "https://idp.com",
+          emailDomains: ["acme.com", "new.example"],
+        }),
+      );
+      expect(res.status).toBe(200);
+      const upsert = mockPrisma.ssoConnection.upsert.mock.calls.at(-1)?.[0];
+      expect(upsert?.update).toMatchObject({
+        idpCert: "existing-cert",
+        verifiedEmailDomains: ["acme.com"],
+        enforceSso: true,
+      });
+    });
+
+    it("accepts a legacy single emailDomain value", async () => {
+      const res = await samlConnectionsRoutes.POST(
+        mockRequest({
+          name: "Acme SSO",
+          entryPoint: "https://idp.com",
+          idpCert: "cert",
+          emailDomain: "ACME.com",
+        }),
+      );
+      expect(res.status).toBe(200);
+      expect((await res.json()).emailDomains).toEqual(["acme.com"]);
+    });
+
+    it("returns 400 for an invalid email domain", async () => {
+      const res = await samlConnectionsRoutes.POST(
+        mockRequest({
+          name: "Acme SSO",
+          entryPoint: "https://idp.com",
+          idpCert: "cert",
+          emailDomains: ["acme.com", "not a domain"],
+        }),
+      );
+      expect(res.status).toBe(400);
+      expect((await res.json()).code).toBe("INVALID_EMAIL_DOMAIN");
+    });
+
+    it("returns 409 when a domain is claimed by another workspace", async () => {
+      mockPrisma.ssoConnection.findFirst.mockResolvedValueOnce({ id: "other" });
+      const res = await samlConnectionsRoutes.POST(
+        mockRequest({
+          name: "Acme SSO",
+          entryPoint: "https://idp.com",
+          idpCert: "cert",
+          emailDomains: ["acme.com"],
+        }),
+      );
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("EMAIL_DOMAIN_CONFLICT");
     });
 
     it("preserves existing cert when not provided on update", async () => {
@@ -849,6 +945,97 @@ describe("SAML Connections", () => {
       });
       const res = await samlConnectionsRoutes.PATCH(mockRequest({ name: "New" }));
       expect(res.status).toBe(200);
+    });
+
+    it("updates email domains with validation and conflict checks", async () => {
+      mockPrisma.ssoConnection.findUnique.mockResolvedValueOnce({ id: "sso-1", name: "Old" });
+      mockPrisma.ssoConnection.findFirst.mockResolvedValueOnce(null);
+      mockPrisma.ssoConnection.update.mockResolvedValueOnce({
+        id: "sso-1",
+        name: "Old",
+        enabled: true,
+        emailDomains: ["acme.com", "acme.co.uk"],
+      });
+      const res = await samlConnectionsRoutes.PATCH(
+        mockRequest({ emailDomains: ["Acme.com", "acme.co.uk"] }),
+      );
+      expect(res.status).toBe(200);
+      expect((await res.json()).emailDomains).toEqual(["acme.com", "acme.co.uk"]);
+    });
+
+    it("returns 400 for an invalid PATCH email domain", async () => {
+      mockPrisma.ssoConnection.findUnique.mockResolvedValueOnce({ id: "sso-1", name: "Old" });
+      const res = await samlConnectionsRoutes.PATCH(
+        mockRequest({ emailDomains: ["not-a-domain"] }),
+      );
+      expect(res.status).toBe(400);
+      expect((await res.json()).code).toBe("INVALID_EMAIL_DOMAIN");
+    });
+
+    it("returns 409 when PATCHing to a claimed email domain", async () => {
+      mockPrisma.ssoConnection.findUnique.mockResolvedValueOnce({ id: "sso-1", name: "Old" });
+      mockPrisma.ssoConnection.findFirst.mockResolvedValueOnce({ id: "other" });
+      const res = await samlConnectionsRoutes.PATCH(mockRequest({ emailDomains: ["acme.com"] }));
+      expect(res.status).toBe(409);
+      expect((await res.json()).code).toBe("EMAIL_DOMAIN_CONFLICT");
+    });
+
+    it("keeps only still-configured verified domains and toggles enforceSso", async () => {
+      mockPrisma.ssoConnection.findUnique.mockResolvedValueOnce({
+        id: "sso-1",
+        name: "Old",
+        emailDomains: ["acme.com", "old.example"],
+        verifiedEmailDomains: ["acme.com", "old.example"],
+        enforceSso: false,
+      });
+      mockPrisma.ssoConnection.findFirst.mockResolvedValueOnce(null);
+      mockPrisma.ssoConnection.update.mockClear();
+      mockPrisma.ssoConnection.update.mockResolvedValueOnce({
+        id: "sso-1",
+        name: "Old",
+        enabled: true,
+        emailDomains: ["acme.com", "new.example"],
+        verifiedEmailDomains: ["acme.com"],
+        enforceSso: true,
+      });
+      const res = await samlConnectionsRoutes.PATCH(
+        mockRequest({ emailDomains: ["acme.com", "new.example"], enforceSso: true }),
+      );
+      expect(res.status).toBe(200);
+      expect(mockPrisma.ssoConnection.update).toHaveBeenCalledWith({
+        where: { tenantId: "tenant-1" },
+        data: {
+          emailDomains: ["acme.com", "new.example"],
+          verifiedEmailDomains: ["acme.com"],
+          enforceSso: true,
+        },
+      });
+      expect(await res.json()).toMatchObject({
+        verifiedEmailDomains: ["acme.com"],
+        enforceSso: true,
+      });
+    });
+
+    it("updates only enforceSso when toggled", async () => {
+      mockPrisma.ssoConnection.findUnique.mockResolvedValueOnce({
+        id: "sso-1",
+        name: "Old",
+        enforceSso: false,
+      });
+      mockPrisma.ssoConnection.update.mockClear();
+      mockPrisma.ssoConnection.update.mockResolvedValueOnce({
+        id: "sso-1",
+        name: "Old",
+        enabled: true,
+        enforceSso: true,
+      });
+      const res = await samlConnectionsRoutes.PATCH(mockRequest({ enforceSso: true }));
+      expect(res.status).toBe(200);
+      expect(mockPrisma.ssoConnection.update).toHaveBeenCalledWith({
+        where: { tenantId: "tenant-1" },
+        data: { enforceSso: true },
+      });
+      expect((await res.json()).enforceSso).toBe(true);
     });
   });
 

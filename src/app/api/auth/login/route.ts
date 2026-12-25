@@ -9,6 +9,7 @@ import { consumeBackupCode, countUnusedBackupCodes } from "@/lib/backup-codes";
 import { warnOnLowBackupCodes } from "@/lib/backup-code-alerts";
 import { logSecurityEvent } from "@/lib/security-events";
 import { sendNewSignInAlert } from "@/lib/security-notifications";
+import { resolveEnforcedSsoForEmail } from "@/lib/saml";
 import { recognizeSessionContext } from "@/lib/device-recognition";
 import { getRequestMeta } from "@/lib/request-meta";
 import {
@@ -101,7 +102,6 @@ async function verifyLoginEmailOtp(
 
 export async function POST(req: Request) {
   try {
-    console.log("parsing body");
     const body = await req.json();
     const {
       email,
@@ -155,7 +155,6 @@ export async function POST(req: Request) {
       );
     }
 
-    console.log("finding user");
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user) {
       return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
@@ -174,8 +173,24 @@ export async function POST(req: Request) {
       );
     }
 
+    // SSO enforcement: a verified domain whose connection requires SSO can
+    // never complete password sign-in (UI flows are redirected to the IdP).
+    const enforcedSso = await resolveEnforcedSsoForEmail(String(email));
+    if (enforcedSso) {
+      await logSecurityEvent({
+        userId: user.id,
+        type: "LOGIN_FAILED",
+        req,
+        metadata: { reason: "sso_required", provider: enforcedSso.name },
+        tenantId: user.tenantId,
+      });
+      return NextResponse.json(
+        { error: "SSO_REQUIRED", code: "SSO_REQUIRED", providerName: enforcedSso.name },
+        { status: 403 },
+      );
+    }
+
     // Verify password (Argon2id or legacy bcrypt).
-    console.log("verifying password");
     const isValid = await verifyPassword(password, user.password);
     if (!isValid) {
       const failed = user.failedLoginCount + 1;

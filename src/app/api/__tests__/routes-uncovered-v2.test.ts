@@ -963,6 +963,18 @@ describe("Billing Invoices [id] Download", () => {
       expect(res.headers.get("content-type")).toContain("text/html");
     });
 
+    it("returns a printable PDF for the same invoice", async () => {
+      const res = await invoiceDownloadRoutes.GET(mockRequest(undefined, "format=pdf"), params);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("application/pdf");
+      expect(res.headers.get("content-disposition")).toContain(
+        'attachment; filename="invoice-INV-001.pdf"',
+      );
+      const pdfBytes = new Uint8Array(await res.arrayBuffer());
+      expect(pdfBytes.byteLength).toBeGreaterThan(1000);
+      expect(new TextDecoder().decode(pdfBytes.slice(0, 5))).toBe("%PDF-");
+    }, 20_000);
+
     it("returns 404 when invoice not found", async () => {
       mockPrisma.invoice.findUnique.mockResolvedValueOnce(null);
       const res = await invoiceDownloadRoutes.GET(mockRequest(), params);
