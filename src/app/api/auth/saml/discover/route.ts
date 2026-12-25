@@ -17,13 +17,16 @@ export async function GET(req: Request) {
   const headers = { "Cache-Control": "no-store" };
 
   if (!domain) {
-    return NextResponse.json({ domain: null, sso: false }, { headers });
+    return NextResponse.json({ domain: null, sso: false, enforced: false }, { headers });
   }
 
   const conn = await resolveConnectionByEmail(email);
   if (!conn) {
-    return NextResponse.json({ domain, sso: false }, { headers });
+    return NextResponse.json({ domain, sso: false, enforced: false }, { headers });
   }
 
-  return NextResponse.json({ domain, sso: true, providerName: conn.name || "SSO" }, { headers });
+  return NextResponse.json(
+    { domain, sso: true, providerName: conn.name || "SSO", enforced: Boolean(conn.enforceSso) },
+    { headers },
+  );
 }

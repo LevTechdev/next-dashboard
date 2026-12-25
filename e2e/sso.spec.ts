@@ -176,6 +176,9 @@ test.describe("SSO / Enterprise settings", () => {
       await expect(page.getByText("Certificate configured").first()).toBeVisible();
       await expect(page.getByText("acme-e2e.example", { exact: true }).first()).toBeVisible();
       await expect(page.getByText("acme-e2e.co.uk", { exact: true }).first()).toBeVisible();
+      await expect(page.getByText("Pending verification").first()).toBeVisible();
+      await expect(page.getByText("_nextdashboard-sso.acme-e2e.example")).toBeVisible();
+      await expect(page.getByText(/nextdashboard-sso-verify=/).first()).toBeVisible();
 
       // The SP metadata card is tenant-scoped (admin operates on the default
       // workspace when their session carries no tenant claim).

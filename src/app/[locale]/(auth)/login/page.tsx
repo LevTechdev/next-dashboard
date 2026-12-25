@@ -118,6 +118,7 @@ function LoginForm() {
   const [discoveredSso, setDiscoveredSso] = useState<{
     domain: string;
     providerName: string;
+    enforced: boolean;
   } | null>(null);
   // Which chooser option owns the in-flight request. A single shared flag made
   // BOTH the email-code and passkey cards spin whichever one the user picked.
@@ -296,9 +297,14 @@ function LoginForm() {
         sso?: boolean;
         domain?: string;
         providerName?: string;
+        enforced?: boolean;
       } | null;
       if (data?.sso && data.providerName) {
-        setDiscoveredSso({ domain: data.domain || domain, providerName: data.providerName });
+        setDiscoveredSso({
+          domain: data.domain || domain,
+          providerName: data.providerName,
+          enforced: Boolean(data.enforced),
+        });
       } else {
         setDiscoveredSso(null);
       }
@@ -346,6 +352,10 @@ function LoginForm() {
       if (result.success) {
         toast.success(t("welcomeBackToast"));
         router.push(redirect);
+      } else if (result.code === "SSO_REQUIRED" || result.error === "SSO_REQUIRED") {
+        toast.info(t("ssoRequiredRedirect"));
+        await handleSsoLogin();
+        return;
       } else if (result.error === "PASSWORD_RESET_REQUIRED") {
         // The account was secured by the alert email's "this wasn't me" link.
         // Sign-in stays closed until the password is replaced, so send the user
@@ -1462,7 +1472,9 @@ function LoginForm() {
                       className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2"
                     >
                       <p className="text-xs text-zinc-600 dark:text-zinc-300">
-                        {t("ssoDiscovered", { provider: discoveredSso.providerName })}
+                        {discoveredSso.enforced
+                          ? t("ssoRequiredWith", { provider: discoveredSso.providerName })
+                          : t("ssoDiscovered", { provider: discoveredSso.providerName })}
                       </p>
                       <button
                         type="button"

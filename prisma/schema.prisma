@@ -101,6 +101,8 @@ model SsoConnection {
   idpCert     String // IdP x509 signing certificate (base64, no PEM headers)
   spIssuer    String // our SP entity id / issuer
   emailDomains String[] @default([]) // domains for IdP discovery by email
+  verifiedEmailDomains String[] @default([]) // domains that passed the DNS TXT ownership check
+  enforceSso  Boolean  @default(false) // require SSO sign-in for verified domains
   enabled     Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt

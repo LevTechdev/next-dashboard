@@ -9,6 +9,7 @@ import { consumeBackupCode, countUnusedBackupCodes } from "@/lib/backup-codes";
 import { warnOnLowBackupCodes } from "@/lib/backup-code-alerts";
 import { logSecurityEvent } from "@/lib/security-events";
 import { sendNewSignInAlert } from "@/lib/security-notifications";
+import { resolveEnforcedSsoForEmail } from "@/lib/saml";
 import { recognizeSessionContext } from "@/lib/device-recognition";
 import { getRequestMeta } from "@/lib/request-meta";
 import {
@@ -169,6 +170,23 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { error: `Account temporarily locked. Try again in ${mins} minute(s).` },
         { status: 423 },
+      );
+    }
+
+    // SSO enforcement: a verified domain whose connection requires SSO can
+    // never complete password sign-in (UI flows are redirected to the IdP).
+    const enforcedSso = await resolveEnforcedSsoForEmail(String(email));
+    if (enforcedSso) {
+      await logSecurityEvent({
+        userId: user.id,
+        type: "LOGIN_FAILED",
+        req,
+        metadata: { reason: "sso_required", provider: enforcedSso.name },
+        tenantId: user.tenantId,
+      });
+      return NextResponse.json(
+        { error: "SSO_REQUIRED", code: "SSO_REQUIRED", providerName: enforcedSso.name },
+        { status: 403 },
       );
     }
 

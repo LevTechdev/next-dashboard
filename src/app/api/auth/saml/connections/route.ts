@@ -4,6 +4,7 @@ import { requirePermission } from "@/lib/api-guard";
 import { logSecurityEvent } from "@/lib/security-events";
 import { getTenantId } from "@/lib/tenancy";
 import { parseEmailDomains } from "@/lib/sso";
+import { ssoDomainTxtRecord } from "@/lib/sso-domain-verification";
 
 export const dynamic = "force-dynamic";
 
@@ -57,13 +58,29 @@ export async function GET(req: Request) {
   if (!conn) return NextResponse.json(null);
 
   const tenant = await prisma.tenant.findUnique({ where: { id: tenantId } });
+  const emailDomains = conn.emailDomains ?? [];
+  const verifiedEmailDomains = (conn.verifiedEmailDomains ?? []).filter((domain) =>
+    emailDomains.includes(domain),
+  );
+  const verifications = emailDomains.map((domain) => {
+    const record = ssoDomainTxtRecord(conn.id, domain);
+    return {
+      domain,
+      verified: verifiedEmailDomains.includes(domain),
+      recordName: record.recordName,
+      recordValue: record.recordValue,
+    };
+  });
 
   return NextResponse.json({
     id: conn.id,
     name: conn.name,
     entryPoint: conn.entryPoint,
     spIssuer: conn.spIssuer,
-    emailDomains: conn.emailDomains ?? [],
+    emailDomains,
+    verifiedEmailDomains,
+    enforceSso: Boolean(conn.enforceSso),
+    verifications,
     enabled: conn.enabled,
     idpCertConfigured: Boolean(conn.idpCert),
     tenantSlug: tenant?.slug ?? null,
@@ -98,15 +115,20 @@ export async function POST(req: Request) {
   if (invalid.length > 0) return invalidDomainResponse(invalid);
   if (await findDomainConflict(tenantId, emailDomains)) return domainConflictResponse();
 
+  const existing = await prisma.ssoConnection.findUnique({ where: { tenantId } });
+
   let cert = idpCert ? stripPem(idpCert) : "";
   if (!cert) {
     // Preserve the existing certificate on update when none is provided.
-    const existing = await prisma.ssoConnection.findUnique({ where: { tenantId } });
     cert = existing?.idpCert ?? "";
     if (!cert) {
       return NextResponse.json({ error: "idpCert is required on first setup" }, { status: 400 });
     }
   }
+
+  // Verification survives an edit only for domains that remain configured.
+  const previousVerified = existing?.verifiedEmailDomains ?? [];
+  const verifiedEmailDomains = emailDomains.filter((domain) => previousVerified.includes(domain));
 
   const data = {
     name: String(name),
@@ -114,6 +136,9 @@ export async function POST(req: Request) {
     idpCert: cert,
     spIssuer: spIssuer ? String(spIssuer) : "next-dashboard",
     emailDomains,
+    verifiedEmailDomains,
+    enforceSso:
+      typeof body.enforceSso === "boolean" ? body.enforceSso : (existing?.enforceSso ?? false),
     enabled: body.enabled ?? true,
   };
 
@@ -127,6 +152,8 @@ export async function POST(req: Request) {
     name: conn.name,
     enabled: conn.enabled,
     emailDomains: conn.emailDomains ?? emailDomains,
+    verifiedEmailDomains: conn.verifiedEmailDomains ?? verifiedEmailDomains,
+    enforceSso: conn.enforceSso ?? data.enforceSso,
   });
 }
 
@@ -148,6 +175,8 @@ export async function PATCH(req: Request) {
     entryPoint?: string;
     spIssuer?: string;
     emailDomains?: string[];
+    verifiedEmailDomains?: string[];
+    enforceSso?: boolean;
     enabled?: boolean;
   } = {};
   if (typeof body.name === "string" && body.name.trim()) data.name = body.name.trim();
@@ -160,7 +189,10 @@ export async function PATCH(req: Request) {
     if (invalid.length > 0) return invalidDomainResponse(invalid);
     if (await findDomainConflict(tenantId, domains)) return domainConflictResponse();
     data.emailDomains = domains;
+    const existingVerified = existing.verifiedEmailDomains ?? [];
+    data.verifiedEmailDomains = domains.filter((domain) => existingVerified.includes(domain));
   }
+  if (typeof body.enforceSso === "boolean") data.enforceSso = body.enforceSso;
   if (typeof body.enabled === "boolean") data.enabled = body.enabled;
 
   if (Object.keys(data).length === 0) {
@@ -173,6 +205,9 @@ export async function PATCH(req: Request) {
     name: conn.name,
     enabled: conn.enabled,
     emailDomains: conn.emailDomains ?? data.emailDomains ?? [],
+    verifiedEmailDomains:
+      conn.verifiedEmailDomains ?? data.verifiedEmailDomains ?? existing.verifiedEmailDomains ?? [],
+    enforceSso: conn.enforceSso ?? data.enforceSso ?? existing.enforceSso ?? false,
   });
 }
 

@@ -43,12 +43,21 @@ export function buildSaml(conn: SamlConnection, req: Request): SAML {
   });
 }
 
-/** Resolve an enabled SSO connection from an email's domain (IdP discovery). */
+/** Resolve an enabled SSO connection from a verified email domain (IdP discovery). */
 export async function resolveConnectionByEmail(email: string) {
   const domain = emailDomainOf(email);
   if (!domain) return null;
   return prisma.ssoConnection.findFirst({
-    where: { emailDomains: { has: domain }, enabled: true },
+    where: { verifiedEmailDomains: { has: domain }, enabled: true },
+  });
+}
+
+/** Resolve an enabled connection that requires SSO for the email's domain. */
+export async function resolveEnforcedSsoForEmail(email: string) {
+  const domain = emailDomainOf(email);
+  if (!domain) return null;
+  return prisma.ssoConnection.findFirst({
+    where: { verifiedEmailDomains: { has: domain }, enabled: true, enforceSso: true },
   });
 }
 

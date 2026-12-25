@@ -42,6 +42,8 @@ vi.mock("next-intl", () => {
     ssoUseRecentDomain: "Use {domain}",
     ssoDiscovered: "Your organization uses {provider} for single sign-on.",
     ssoContinueWith: "Continue with {provider}",
+    ssoRequiredWith: "Your organization requires {provider} for single sign-on.",
+    ssoRequiredRedirect: "Your organization requires single sign-on. Redirecting…",
     noAccount: "No account?",
     createOne: "Create one",
     chooseVerifyTitle: "Choose how to verify",
@@ -139,7 +141,12 @@ describe("LoginPage SSO discovery", () => {
         return {
           ok: true,
           status: 200,
-          json: async () => ({ domain: "acme.example", sso: true, providerName: "Okta" }),
+          json: async () => ({
+            domain: "acme.example",
+            sso: true,
+            providerName: "Okta",
+            enforced: false,
+          }),
         } as Response;
       }
       if (url.includes("/api/auth/saml/login")) {
@@ -166,6 +173,46 @@ describe("LoginPage SSO discovery", () => {
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Continue with Okta" }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).includes("/api/auth/saml/login?email=")),
+      ).toBe(true);
+    });
+  });
+
+  it("redirects to SSO when password login reports SSO_REQUIRED", async () => {
+    const user = userEvent.setup();
+    loginMock.mockResolvedValueOnce({
+      success: false,
+      error: "SSO_REQUIRED",
+      code: "SSO_REQUIRED",
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/auth/saml/login")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ redirectUrl: "https://idp.test/auth" }),
+        } as Response;
+      }
+      return { ok: false, status: 404, json: async () => ({}) } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<LoginPage />);
+
+    const email = await screen.findByPlaceholderText("Email address");
+    const password = screen.getByPlaceholderText("Password");
+    await waitFor(() => {
+      expect(email).toBeEnabled();
+      expect(password).toBeEnabled();
+    });
+
+    await user.type(email, "user@acme.example");
+    await user.type(password, "password");
+    await user.click(screen.getByRole("button", { name: "Log in" }));
 
     await waitFor(() => {
       expect(

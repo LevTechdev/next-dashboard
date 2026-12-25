@@ -38,12 +38,22 @@ import {
   validateSsoForm,
 } from "@/lib/sso";
 
+interface SsoDomainVerification {
+  domain: string;
+  verified: boolean;
+  recordName: string;
+  recordValue: string;
+}
+
 interface SsoConnection {
   id: string;
   name: string;
   entryPoint: string;
   spIssuer: string;
   emailDomains: string[];
+  verifiedEmailDomains: string[];
+  enforceSso: boolean;
+  verifications: SsoDomainVerification[];
   enabled: boolean;
   idpCertConfigured: boolean;
   tenantSlug: string | null;
@@ -61,6 +71,8 @@ export function SsoSettings() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toggling, setToggling] = useState(false);
+  const [enforcingSso, setEnforcingSso] = useState(false);
+  const [verifyingDomain, setVerifyingDomain] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   // Form state
@@ -195,6 +207,53 @@ export function SsoSettings() {
     }
   };
 
+  const verifyDomain = async (domain: string) => {
+    setVerifyingDomain(domain);
+    try {
+      const res = await fetch("/api/auth/saml/domains/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ domain }),
+      });
+      if (res.ok) {
+        toast.success(t("domainVerifiedToast"));
+        await load();
+        return;
+      }
+      const err = await res.json().catch(() => null);
+      if (err?.code === "DNS_TXT_NOT_FOUND") {
+        toast.error(t("domainVerifyMissing"));
+      } else {
+        toast.error(err?.error || t("domainVerifyFailed"));
+      }
+    } catch {
+      toast.error(t("domainVerifyFailed"));
+    } finally {
+      setVerifyingDomain(null);
+    }
+  };
+
+  const handleEnforceToggle = async () => {
+    if (state.status !== "ready") return;
+    setEnforcingSso(true);
+    try {
+      const res = await fetch("/api/auth/saml/connections", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enforceSso: !state.conn.enforceSso }),
+      });
+      if (!res.ok) {
+        toast.error(t("toggleFailedToast"));
+        return;
+      }
+      await load();
+    } catch {
+      toast.error(t("toggleFailedToast"));
+    } finally {
+      setEnforcingSso(false);
+    }
+  };
+
   const handleDelete = async () => {
     const ok = await confirm({
       title: t("deleteTitle"),
@@ -308,9 +367,15 @@ export function SsoSettings() {
                   </div>
                   <p className="text-xs text-gray-500 mt-0.5">
                     {conn.enabled
-                      ? conn.emailDomains?.length
-                        ? t("activeDesc", { domain: conn.emailDomains.join(", ") })
-                        : t("activeNoDomainDesc")
+                      ? conn.enforceSso
+                        ? conn.verifiedEmailDomains?.length
+                          ? t("enforcedActiveDesc", {
+                              domains: conn.verifiedEmailDomains.join(", "),
+                            })
+                          : t("enforcedDesc")
+                        : conn.emailDomains?.length
+                          ? t("activeDesc", { domain: conn.emailDomains.join(", ") })
+                          : t("activeNoDomainDesc")
                       : t("notEnabledDesc")}
                   </p>
                 </div>
@@ -365,12 +430,20 @@ export function SsoSettings() {
                         {t("emailDomainLabel")}
                       </p>
                       {conn.emailDomains?.length ? (
-                        <div className="mt-1 flex flex-wrap gap-1.5">
-                          {conn.emailDomains.map((domain) => (
-                            <Badge key={domain} variant="info">
-                              {domain}
-                            </Badge>
-                          ))}
+                        <div className="mt-1 space-y-1.5">
+                          {conn.emailDomains.map((domain) => {
+                            const verified =
+                              conn.verifications?.find((entry) => entry.domain === domain)
+                                ?.verified ?? false;
+                            return (
+                              <div key={domain} className="flex flex-wrap items-center gap-2">
+                                <Badge variant={verified ? "success" : "warning"}>{domain}</Badge>
+                                <span className="text-[11px] text-gray-500">
+                                  {verified ? t("domainVerified") : t("domainPending")}
+                                </span>
+                              </div>
+                            );
+                          })}
                         </div>
                       ) : (
                         <p className="mt-1 text-sm text-gray-900 dark:text-gray-100">—</p>
@@ -394,6 +467,73 @@ export function SsoSettings() {
                     </div>
                   </div>
 
+                  {conn.verifications?.some((entry) => !entry.verified) && (
+                    <div className="space-y-2 rounded-lg border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-900/50 p-3">
+                      <p className="text-xs font-semibold text-gray-600 dark:text-gray-400">
+                        {t("dnsRecordHint")}
+                      </p>
+                      {conn.verifications
+                        ?.filter((entry) => !entry.verified)
+                        .map((entry) => (
+                          <div
+                            key={entry.domain}
+                            className="space-y-1.5 rounded-md border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 p-2.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs font-medium">{entry.domain}</p>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() => void verifyDomain(entry.domain)}
+                                disabled={verifyingDomain === entry.domain}
+                              >
+                                {verifyingDomain === entry.domain ? (
+                                  <>
+                                    <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                                    {t("verifyingDomain")}
+                                  </>
+                                ) : (
+                                  t("verifyDomain")
+                                )}
+                              </Button>
+                            </div>
+                            <div>
+                              <p className="text-[11px] text-gray-500">{t("dnsRecordNameLabel")}</p>
+                              <div className="flex items-center gap-1.5">
+                                <code className="flex-1 px-2 py-1 bg-gray-100 dark:bg-gray-800 rounded text-xs font-mono break-all">
+                                  {entry.recordName}
+                                </code>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => copyText(entry.recordName)}
+                                >
+                                  <CopyIcon size={14} className="h-3.5 w-3.5" />
+                                </Button>
+                              </div>
+                            </div>
+                            <div>
+                              <p className="text-[11px] text-gray-500">
+                                {t("dnsRecordValueLabel")}
+                              </p>
+                              <div className="flex items-center gap-1.5">
+                                <code className="flex-1 px-2 py-1 bg-gray-100 dark:bg-gray-800 rounded text-xs font-mono break-all">
+                                  {entry.recordValue}
+                                </code>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => copyText(entry.recordValue)}
+                                >
+                                  <CopyIcon size={14} className="h-3.5 w-3.5" />
+                                </Button>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-between pt-2 border-t border-gray-100 dark:border-gray-800">
                     <div>
                       <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -406,6 +546,21 @@ export function SsoSettings() {
                       onCheckedChange={handleToggle}
                       disabled={toggling}
                       aria-label={t("enableSso")}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-gray-100 dark:border-gray-800">
+                    <div>
+                      <p className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                        {t("enforceSso")}
+                      </p>
+                      <p className="text-xs text-gray-500">{t("enforceSsoHint")}</p>
+                    </div>
+                    <Switch
+                      checked={conn.enforceSso}
+                      onCheckedChange={handleEnforceToggle}
+                      disabled={enforcingSso}
+                      aria-label={t("enforceSso")}
                     />
                   </div>
                 </CardContent>

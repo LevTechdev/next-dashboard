@@ -45,6 +45,7 @@ const {
   mockRevokeSession,
   mockResolveConnectionByEmail,
   mockResolveConnectionByTenantSlug,
+  mockResolveEnforcedSso,
   mockBuildSaml,
   mockVerifyOtp,
   mockIsOtpExpired,
@@ -240,6 +241,7 @@ const {
     mockRevokeSession: vi.fn().mockResolvedValue(true),
     mockResolveConnectionByEmail: vi.fn().mockResolvedValue(null),
     mockResolveConnectionByTenantSlug: vi.fn().mockResolvedValue(null),
+    mockResolveEnforcedSso: vi.fn().mockResolvedValue(null),
     mockBuildSaml: vi.fn().mockReturnValue({
       validatePostResponseAsync: vi.fn().mockResolvedValue({ profile: null }),
       getAuthorizeUrlAsync: vi.fn().mockResolvedValue("https://idp.example.com/sso"),
@@ -342,6 +344,7 @@ vi.mock("@/lib/saml", () => ({
   buildSaml: mockBuildSaml,
   resolveConnectionByEmail: mockResolveConnectionByEmail,
   resolveConnectionByTenantSlug: mockResolveConnectionByTenantSlug,
+  resolveEnforcedSsoForEmail: mockResolveEnforcedSso,
   profileToIdentity: (p: any) => ({ email: p?.email, name: p?.name }),
   getOrigin: () => "http://localhost:3000",
 }));
@@ -539,6 +542,17 @@ describe("Login", () => {
       mockPrisma.user.findUnique.mockResolvedValueOnce(null);
       const res = await loginRoutes.POST(post({ email: "unknown@test.com", password: "pass" }));
       expect(res.status).toBe(401);
+    });
+
+    it("requires SSO when the email domain is enforced", async () => {
+      mockResolveEnforcedSso.mockResolvedValueOnce({ id: "conn-1", name: "Okta" });
+      const res = await loginRoutes.POST(post({ email: "a@test.com", password: "pass" }));
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({
+        error: "SSO_REQUIRED",
+        code: "SSO_REQUIRED",
+        providerName: "Okta",
+      });
     });
 
     it("returns 403 when account is deactivated", async () => {
@@ -2143,14 +2157,23 @@ describe("SAML Login", () => {
 
 describe("SAML Discovery", () => {
   it("reports SSO and the provider for a configured domain", async () => {
-    mockResolveConnectionByEmail.mockResolvedValueOnce({ id: "conn-1", name: "Okta" });
+    mockResolveConnectionByEmail.mockResolvedValueOnce({
+      id: "conn-1",
+      name: "Okta",
+      enforceSso: true,
+    });
     const req = {
       url: "http://localhost:3000/api/auth/saml/discover?email=user@acme.com",
     } as unknown as Request;
     const res = await samlDiscoverRoutes.GET(req);
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(await res.json()).toEqual({ domain: "acme.com", sso: true, providerName: "Okta" });
+    expect(await res.json()).toEqual({
+      domain: "acme.com",
+      sso: true,
+      providerName: "Okta",
+      enforced: true,
+    });
     expect(mockResolveConnectionByEmail).toHaveBeenCalledWith("user@acme.com");
   });
 
@@ -2160,7 +2183,7 @@ describe("SAML Discovery", () => {
       url: "http://localhost:3000/api/auth/saml/discover?email=user@other.com",
     } as unknown as Request;
     const res = await samlDiscoverRoutes.GET(req);
-    expect(await res.json()).toEqual({ domain: "other.com", sso: false });
+    expect(await res.json()).toEqual({ domain: "other.com", sso: false, enforced: false });
   });
 
   it("returns no domain for a missing or malformed email", async () => {
@@ -2170,7 +2193,7 @@ describe("SAML Discovery", () => {
       "http://localhost:3000/api/auth/saml/discover?email=not-an-email",
     ]) {
       const res = await samlDiscoverRoutes.GET({ url } as unknown as Request);
-      expect(await res.json()).toEqual({ domain: null, sso: false });
+      expect(await res.json()).toEqual({ domain: null, sso: false, enforced: false });
     }
     expect(mockResolveConnectionByEmail).not.toHaveBeenCalled();
   });
