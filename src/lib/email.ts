@@ -9,11 +9,18 @@ import WelcomeEmail from "@/emails/WelcomeEmail";
 import InvoiceEmail from "@/emails/InvoiceEmail";
 import * as React from "react";
 
+export interface EmailAttachment {
+  filename: string;
+  contentBase64: string;
+  contentType?: string;
+}
+
 export interface EmailPayload {
   to: string;
   subject: string;
   html: string;
   text: string;
+  attachments?: EmailAttachment[];
 }
 
 export type MailTransport = "smtp" | "resend" | "none";
@@ -321,6 +328,15 @@ async function sendViaSmtp(
       subject: payload.subject,
       html: payload.html,
       text: payload.text,
+      ...(payload.attachments?.length
+        ? {
+            attachments: payload.attachments.map((attachment) => ({
+              filename: attachment.filename,
+              content: Buffer.from(attachment.contentBase64, "base64"),
+              contentType: attachment.contentType,
+            })),
+          }
+        : {}),
     }),
   );
   console.log(`[mailer] SMTP delivered to ${payload.to} — messageId: ${info.messageId}`);
@@ -347,6 +363,15 @@ async function sendViaResend(
       subject: payload.subject,
       html: payload.html,
       text: payload.text,
+      ...(payload.attachments?.length
+        ? {
+            attachments: payload.attachments.map((attachment) => ({
+              filename: attachment.filename,
+              content: Buffer.from(attachment.contentBase64, "base64"),
+              contentType: attachment.contentType,
+            })),
+          }
+        : {}),
     });
     let timeout: NodeJS.Timeout | undefined;
     const { error } = await Promise.race([
@@ -442,7 +467,12 @@ export type EmailTemplate =
 async function renderTemplate(
   template: EmailTemplate,
   params: Record<string, unknown> & { locale?: string },
-): Promise<{ subject: string; html: string; text: string }> {
+): Promise<{
+  subject: string;
+  html: string;
+  text: string;
+  attachments?: EmailAttachment[];
+}> {
   const locale = typeof params.locale === "string" ? params.locale : undefined;
   const str = (key: string): string =>
     typeof params[key] === "string" ? (params[key] as string) : "";
@@ -501,11 +531,25 @@ async function renderTemplate(
         amount: str("amount"),
         date: str("date"),
         url: str("url"),
+        planName: optional("planName"),
       };
+      const attachmentBase64 = optional("attachmentBase64");
+      const attachmentFilename = optional("attachmentFilename");
+      const attachments: EmailAttachment[] | undefined =
+        attachmentBase64 && attachmentFilename
+          ? [
+              {
+                filename: attachmentFilename,
+                contentBase64: attachmentBase64,
+                contentType: optional("attachmentContentType") ?? "application/pdf",
+              },
+            ]
+          : undefined;
       return {
         subject: `Payment Receipt (${props.invoiceNumber})`,
         html: await render(React.createElement(InvoiceEmail, props)),
         text: await render(React.createElement(InvoiceEmail, props), { plainText: true }),
+        attachments,
       };
     }
     case "leaf_orphans_digest": {
@@ -535,8 +579,8 @@ export async function sendTemplatedEmail(
   params: Record<string, unknown> & { to: string; locale?: string },
 ): Promise<EmailDeliveryOutcome> {
   const { to, ...rest } = params;
-  const { subject, html, text } = await renderTemplate(template, rest);
-  return sendEmailDetailed({ to, subject, html, text });
+  const { subject, html, text, attachments } = await renderTemplate(template, rest);
+  return sendEmailDetailed({ to, subject, html, text, attachments });
 }
 
 /** Email OTP (signup / identity verification). Uses localized templates. */
@@ -623,6 +667,9 @@ export async function sendInvoiceEmail(opts: {
   amount: string;
   date: string;
   url: string;
+  planName?: string;
+  pdfBase64?: string;
+  filename?: string;
 }): Promise<{ sent: boolean }> {
   const { sent } = await sendTemplatedEmail("invoice", {
     to: opts.to,
@@ -630,6 +677,9 @@ export async function sendInvoiceEmail(opts: {
     amount: opts.amount,
     date: opts.date,
     url: opts.url,
+    planName: opts.planName,
+    attachmentBase64: opts.pdfBase64,
+    attachmentFilename: opts.filename,
   });
   return { sent };
 }

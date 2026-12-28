@@ -30,6 +30,7 @@ import {
   Sliders,
   Building2,
   CheckCircle2,
+  Mail,
 } from "lucide-react";
 import { TaxNexusEngine } from "@/components/billing/tax-nexus-engine";
 import { UsageQuotaCard } from "@/components/billing/usage-quota-card";
@@ -1043,6 +1044,26 @@ function InvoicesTab() {
   const [expandedInvoice, setExpandedInvoice] = useState<string | null>(null);
   const [customizerOpen, setCustomizerOpen] = useState(false);
   const [processingInvoiceId, setProcessingInvoiceId] = useState<string | null>(null);
+  const [emailingInvoiceId, setEmailingInvoiceId] = useState<string | null>(null);
+
+  const emailInvoice = async (invoiceId: string) => {
+    setEmailingInvoiceId(invoiceId);
+    try {
+      const res = await fetch(`/api/billing/invoices/${invoiceId}/email?currency=${currency}`, {
+        method: "POST",
+      });
+      if (res.ok) {
+        toast.success(tbilling("emailInvoiceSent"));
+      } else {
+        const err = await res.json().catch(() => ({}));
+        toast.error(err.error || tbilling("emailInvoiceFailed"));
+      }
+    } catch {
+      toast.error(tbilling("emailInvoiceFailed"));
+    } finally {
+      setEmailingInvoiceId(null);
+    }
+  };
 
   const fetchInvoices = useCallback(async () => {
     try {
@@ -1364,6 +1385,20 @@ function InvoicesTab() {
                                 >
                                   <DownloadIcon size={16} className="h-4 w-4 mr-1" />{" "}
                                   {tbilling("pdf")}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="text-xs"
+                                  onClick={() => emailInvoice(inv.id)}
+                                  disabled={emailingInvoiceId === inv.id}
+                                >
+                                  {emailingInvoiceId === inv.id ? (
+                                    <Loader2 className="h-4 w-4 mr-1 animate-spin" />
+                                  ) : (
+                                    <Mail className="h-4 w-4 mr-1" />
+                                  )}{" "}
+                                  {tbilling("emailInvoice")}
                                 </Button>
                               </div>
                             </AnimatedDisclosure>
