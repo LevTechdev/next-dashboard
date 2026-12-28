@@ -52,6 +52,8 @@ export type SecurityEventType =
   | "ACCOUNT_LOCKED"
   | "ACCOUNT_DELETED"
   | "SSO_CONNECTION_DELETED"
+  | "SSO_DOMAIN_VERIFIED"
+  | "SSO_REQUIRED"
   /** Rate-limit rejections from src/lib/rate-limit.ts (per-IP sliding window). */
   | "RATE_LIMITED";
 

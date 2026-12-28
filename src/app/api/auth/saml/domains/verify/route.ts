@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/api-guard";
 import { getTenantId } from "@/lib/tenancy";
+import { logSecurityEvent } from "@/lib/security-events";
 import { parseEmailDomains } from "@/lib/sso";
 import { verifySsoDomainOwnership } from "@/lib/sso-domain-verification";
 
@@ -68,6 +69,13 @@ export async function POST(req: Request) {
     await prisma.ssoConnection.update({
       where: { tenantId },
       data: { verifiedEmailDomains: [...(conn.verifiedEmailDomains ?? []), domain] },
+    });
+    await logSecurityEvent({
+      userId: session!.user.id,
+      type: "SSO_DOMAIN_VERIFIED",
+      req,
+      metadata: { domain, connectionId: conn.id },
+      tenantId,
     });
     return NextResponse.json({ domain, verified: true });
   } catch {

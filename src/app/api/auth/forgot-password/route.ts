@@ -2,6 +2,8 @@ import { prisma } from "@/lib/db";
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { sendPasswordResetEmail } from "@/lib/email";
+import { resolveEnforcedSsoForEmail } from "@/lib/saml";
+import { logSecurityEvent } from "@/lib/security-events";
 
 /**
  * POST /api/auth/forgot-password
@@ -22,8 +24,20 @@ export async function POST(req: Request) {
 
     const user = await prisma.user.findUnique({ where: { email } });
 
-    // Always respond identically whether or not the account exists
-    if (user && user.isActive) {
+    // Always respond identically whether or not the account exists. Enforced
+    // SSO accounts cannot use password reset, so skip issuance silently.
+    const enforcedSso = user && user.isActive ? await resolveEnforcedSsoForEmail(user.email) : null;
+    if (user && user.isActive && enforcedSso) {
+      await logSecurityEvent({
+        userId: user.id,
+        type: "SSO_REQUIRED",
+        req,
+        metadata: { via: "forgot_password", provider: enforcedSso.name },
+        tenantId: user.tenantId,
+      });
+    }
+
+    if (user && user.isActive && !enforcedSso) {
       const token = crypto.randomBytes(32).toString("hex");
       const expires = new Date(Date.now() + 60 * 60 * 1000); // 1 hour
 

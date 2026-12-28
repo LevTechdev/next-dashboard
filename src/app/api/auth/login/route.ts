@@ -179,9 +179,9 @@ export async function POST(req: Request) {
     if (enforcedSso) {
       await logSecurityEvent({
         userId: user.id,
-        type: "LOGIN_FAILED",
+        type: "SSO_REQUIRED",
         req,
-        metadata: { reason: "sso_required", provider: enforcedSso.name },
+        metadata: { via: "password", provider: enforcedSso.name },
         tenantId: user.tenantId,
       });
       return NextResponse.json(

@@ -10,6 +10,7 @@ const {
   mockPrisma,
   mockGetConnector,
   mockFetchProductFromUrl,
+  mockResolveEnforcedSso,
 } = vi.hoisted(() => {
   const model = <T extends Record<string, unknown>>(overrides: Partial<T> = {}) =>
     new Proxy<T>({} as T, {
@@ -42,6 +43,7 @@ const {
   return {
     mockRequirePermission: vi.fn(),
     mockRequireAuth: vi.fn(),
+    mockResolveEnforcedSso: vi.fn().mockResolvedValue(null),
     mockPrisma: {
       affiliateConversion: deepModel({
         create: vi.fn().mockResolvedValue({ id: "conv-1" }),
@@ -220,6 +222,11 @@ vi.mock("@simplewebauthn/server", () => ({
 vi.mock("@/lib/security-events", () => ({
   logSecurityEvent: vi.fn().mockResolvedValue(undefined),
 }));
+
+vi.mock("@/lib/saml", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/saml")>();
+  return { ...actual, resolveEnforcedSsoForEmail: mockResolveEnforcedSso };
+});
 
 vi.mock("@/lib/auth", () => ({
   signToken: vi.fn().mockReturnValue("jwt-token-xxx"),
@@ -738,6 +745,36 @@ describe("Google OAuth Callback", () => {
     expect(res.headers.get("location")).toContain("error=");
   });
 
+  it("redirects to SSO_REQUIRED when Google sign-in hits an enforced SSO domain", async () => {
+    process.env.GOOGLE_CLIENT_ID = "test-id";
+    process.env.GOOGLE_CLIENT_SECRET = "test-secret";
+    mockResolveEnforcedSso.mockResolvedValueOnce({
+      id: "conn-1",
+      name: "Okta",
+      tenantId: "tenant-1",
+    });
+    const origFetch = global.fetch;
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ access_token: "at" }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: () => Promise.resolve({ email: "user@acme.com", name: "User" }),
+      });
+    try {
+      const res = await googleCallbackRoutes.GET(
+        mockRequest(undefined, "code=abc&state=xyz", "google_oauth_state=xyz"),
+      );
+      expect(res.status).toBe(307);
+      expect(res.headers.get("location")).toContain("error=sso_required");
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+
   it("redirects when token exchange fails", async () => {
     process.env.GOOGLE_CLIENT_ID = "test-id";
     process.env.GOOGLE_CLIENT_SECRET = "test-secret";
@@ -1200,6 +1237,31 @@ describe("WebAuthn Authenticate Verify", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.message).toBe("Login successful");
+  });
+
+  it("blocks passwordless passkey login when SSO is enforced", async () => {
+    mockPrisma.webAuthnCredential.findUnique.mockResolvedValueOnce({
+      id: "cred-1",
+      credentialId: "cred-123",
+      publicKey: Buffer.from([1, 2, 3]),
+      counter: 0,
+      transports: "internal",
+      userId: "user-1",
+    });
+    mockResolveEnforcedSso.mockResolvedValueOnce({
+      id: "conn-1",
+      name: "Okta",
+      tenantId: "tenant-1",
+    });
+    const res = await webauthnAuthVerifyRoutes.POST(
+      mockRequest({ credential: { id: "cred-123" } }, "", "webauthn_auth_challenge=ch1"),
+    );
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({
+      error: "SSO_REQUIRED",
+      code: "SSO_REQUIRED",
+      providerName: "Okta",
+    });
   });
 });
 

@@ -1647,6 +1647,25 @@ describe("Forgot Password", () => {
       expect(body.error).toBe("Something went wrong");
     });
 
+    it("skips reset issuance for an enforced-SSO account", async () => {
+      mockPrisma.user.findUnique.mockResolvedValue({
+        id: "user-1",
+        email: "a@test.com",
+        isActive: true,
+        tenantId: "tenant-1",
+      });
+      mockResolveEnforcedSso.mockResolvedValueOnce({
+        id: "conn-1",
+        name: "Okta",
+        tenantId: "tenant-1",
+      });
+      const res = await forgotPasswordRoutes.POST(post({ email: "a@test.com" }));
+      expect(res.status).toBe(200);
+      expect((await res.json()).resetUrl).toBeUndefined();
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
+      expect(mockSendPasswordResetEmail).not.toHaveBeenCalled();
+    });
+
     it("returns success when body parsing fails", async () => {
       const badReq = {
         json: () => Promise.reject(new Error("bad json")),
@@ -1722,6 +1741,29 @@ describe("Reset Password", () => {
         post({ token: "valid-token", password: "newpass123" }),
       );
       expect(res.status).toBe(500);
+    });
+
+    it("rejects password reset for an enforced-SSO account", async () => {
+      mockPrisma.user.findFirst.mockResolvedValueOnce({
+        id: "user-1",
+        email: "a@test.com",
+        tenantId: "tenant-1",
+      });
+      mockResolveEnforcedSso.mockResolvedValueOnce({
+        id: "conn-1",
+        name: "Okta",
+        tenantId: "tenant-1",
+      });
+      const res = await resetPasswordRoutes.POST(
+        post({ token: "valid-token", password: "newpass123" }),
+      );
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({
+        error: "SSO_REQUIRED",
+        code: "SSO_REQUIRED",
+        providerName: "Okta",
+      });
+      expect(mockPrisma.user.update).not.toHaveBeenCalled();
     });
   });
 });

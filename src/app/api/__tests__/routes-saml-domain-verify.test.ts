@@ -1,13 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { mockPrisma, mockRequirePermission, mockVerifyOwnership } = vi.hoisted(() => ({
-  mockPrisma: {
-    ssoConnection: { findUnique: vi.fn(), update: vi.fn() },
-    tenant: { findFirst: vi.fn() },
-  },
-  mockRequirePermission: vi.fn(),
-  mockVerifyOwnership: vi.fn(),
-}));
+const { mockPrisma, mockRequirePermission, mockVerifyOwnership, mockLogSecurityEvent } = vi.hoisted(
+  () => ({
+    mockPrisma: {
+      ssoConnection: { findUnique: vi.fn(), update: vi.fn() },
+      tenant: { findFirst: vi.fn() },
+    },
+    mockRequirePermission: vi.fn(),
+    mockVerifyOwnership: vi.fn(),
+    mockLogSecurityEvent: vi.fn(),
+  }),
+);
 
 vi.mock("@/lib/db", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/api-guard", () => ({ requirePermission: mockRequirePermission }));
@@ -15,6 +18,7 @@ vi.mock("@/lib/tenancy", () => ({ getTenantId: (s: any) => s?.user?.tenantId ?? 
 vi.mock("@/lib/sso-domain-verification", () => ({
   verifySsoDomainOwnership: mockVerifyOwnership,
 }));
+vi.mock("@/lib/security-events", () => ({ logSecurityEvent: mockLogSecurityEvent }));
 
 import * as verifyRoute from "../auth/saml/domains/verify/route";
 
@@ -114,6 +118,13 @@ describe("POST /api/auth/saml/domains/verify", () => {
       where: { tenantId: "tenant-1" },
       data: { verifiedEmailDomains: ["acme.com", "acme.co.uk"] },
     });
+    expect(mockLogSecurityEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "SSO_DOMAIN_VERIFIED",
+        metadata: { domain: "acme.co.uk", connectionId: "conn-1" },
+        tenantId: "tenant-1",
+      }),
+    );
   });
 
   it("maps unexpected DNS errors to 502", async () => {
