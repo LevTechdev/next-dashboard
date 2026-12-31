@@ -12,6 +12,7 @@ import { createSession } from "@/lib/sessions";
 import { newFamilyId, createRefreshToken } from "@/lib/refresh-tokens";
 import { setAuthCookies } from "@/lib/auth-cookies";
 import { logSecurityEvent } from "@/lib/security-events";
+import { resolveEnforcedSsoForEmail } from "@/lib/saml";
 import {
   issueSecondFactorMarker,
   markerCookieOptions,
@@ -80,6 +81,25 @@ export async function POST(req: Request) {
   const user = await prisma.user.findUnique({ where: { id: stored.userId } });
   if (!user || !user.isActive) {
     return NextResponse.json({ error: "Account unavailable" }, { status: 403 });
+  }
+
+  // Passwordless passkey login must not bypass enforced SSO. (Second-factor
+  // mode still finishes the password flow, which already enforced the rule.)
+  if (!secondFactorMode) {
+    const enforcedSso = await resolveEnforcedSsoForEmail(user.email);
+    if (enforcedSso) {
+      await logSecurityEvent({
+        userId: user.id,
+        type: "SSO_REQUIRED",
+        req,
+        metadata: { via: "passkey", provider: enforcedSso.name },
+        tenantId: user.tenantId,
+      });
+      return NextResponse.json(
+        { error: "SSO_REQUIRED", code: "SSO_REQUIRED", providerName: enforcedSso.name },
+        { status: 403 },
+      );
+    }
   }
 
   // Advance the signature counter (clone/replay defense) + mark used.

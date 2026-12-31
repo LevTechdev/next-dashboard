@@ -13,7 +13,7 @@ import {
   ArrowLeftIcon,
   TruckIcon,
 } from "lucide-animated";
-import { ShoppingBag, Store, RotateCcw, PackageSearch, Loader2, Printer } from "lucide-react";
+import { ShoppingBag, Store, RotateCcw, PackageSearch, Loader2, Printer, Mail } from "lucide-react";
 import { SalesChannelBadge } from "@/components/ui/brand-icons";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -53,6 +53,26 @@ export default function OrderDetailPage() {
   const [trackingNumber, setTrackingNumber] = useState("");
   const [carrier, setCarrier] = useState("");
   const [savingTracking, setSavingTracking] = useState(false);
+  const [emailingInvoice, setEmailingInvoice] = useState(false);
+
+  const emailInvoice = async () => {
+    setEmailingInvoice(true);
+    try {
+      const res = await fetch(`/api/orders/${id}/invoice/email?currency=${currency}`, {
+        method: "POST",
+      });
+      if (res.ok) {
+        toast.success(torders("emailInvoiceSent"));
+      } else {
+        const err = await res.json().catch(() => ({}));
+        toast.error(err.error || torders("emailInvoiceFailed"));
+      }
+    } catch {
+      toast.error(torders("emailInvoiceFailed"));
+    } finally {
+      setEmailingInvoice(false);
+    }
+  };
 
   const refresh = () => setReloadKey((k) => k + 1);
 
@@ -252,7 +272,7 @@ export default function OrderDetailPage() {
             className="gap-1.5"
             onClick={() =>
               window.open(
-                `/api/orders/${id}/invoice?currency=${currency}`,
+                `/api/orders/${id}/invoice?currency=${currency}&format=pdf`,
                 "_blank",
                 "noopener,noreferrer",
               )
@@ -260,6 +280,20 @@ export default function OrderDetailPage() {
           >
             <Printer className="h-4 w-4" />
             {torders("invoiceBtn")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="gap-1.5"
+            onClick={emailInvoice}
+            disabled={emailingInvoice}
+          >
+            {emailingInvoice ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Mail className="h-4 w-4" />
+            )}
+            {torders("emailInvoiceBtn")}
           </Button>
           {!terminal && (
             <Button

@@ -24,7 +24,23 @@ const mockConnection = {
   name: "Okta",
   entryPoint: "https://acme.okta.com/app/next-dashboard/sso/saml",
   spIssuer: "next-dashboard",
-  emailDomain: "acme.com",
+  emailDomains: ["acme.com", "acme.co.uk"],
+  verifiedEmailDomains: ["acme.com"],
+  enforceSso: false,
+  verifications: [
+    {
+      domain: "acme.com",
+      verified: true,
+      recordName: "_nextdashboard-sso.acme.com",
+      recordValue: "nextdashboard-sso-verify=aaa",
+    },
+    {
+      domain: "acme.co.uk",
+      verified: false,
+      recordName: "_nextdashboard-sso.acme.co.uk",
+      recordValue: "nextdashboard-sso-verify=bbb",
+    },
+  ],
   enabled: true,
   idpCertConfigured: true,
   tenantSlug: "acme",
@@ -82,6 +98,14 @@ describe("SSO / Enterprise Settings Page", () => {
     expect(screen.getByText("Enabled")).toBeInTheDocument();
     expect(screen.getByText("Certificate configured")).toBeInTheDocument();
     expect(screen.getAllByText("acme.com").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("acme.co.uk").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("Verified")).toBeInTheDocument();
+    expect(screen.getByText("Pending verification")).toBeInTheDocument();
+    expect(screen.getByText("_nextdashboard-sso.acme.co.uk")).toBeInTheDocument();
+    expect(screen.getByText("nextdashboard-sso-verify=bbb")).toBeInTheDocument();
+    expect(
+      screen.getByText("Users on acme.com, acme.co.uk can sign in with SSO."),
+    ).toBeInTheDocument();
     expect(
       screen.getByText("https://acme.okta.com/app/next-dashboard/sso/saml"),
     ).toBeInTheDocument();
@@ -102,9 +126,22 @@ describe("SSO / Enterprise Settings Page", () => {
     await waitFor(() => {
       expect(screen.getAllByText("Okta").length).toBeGreaterThanOrEqual(1);
     });
-    fireEvent.click(screen.getByRole("switch"));
+    fireEvent.click(screen.getAllByRole("switch")[0]);
     await waitFor(() => {
       expect(fetchMock.mock.calls.some((call) => call[1]?.method === "PATCH")).toBe(true);
+    });
+  });
+
+  it("toggles enforced SSO via PATCH", async () => {
+    render(<SsoPage />);
+    await waitFor(() => {
+      expect(screen.getAllByText("Okta").length).toBeGreaterThanOrEqual(1);
+    });
+    fireEvent.click(screen.getAllByRole("switch")[1]);
+    await waitFor(() => {
+      const patchCall = fetchMock.mock.calls.find((call) => call[1]?.method === "PATCH");
+      expect(patchCall).toBeTruthy();
+      expect(String(patchCall?.[1]?.body)).toContain('"enforceSso":true');
     });
   });
 

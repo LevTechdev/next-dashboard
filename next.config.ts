@@ -52,6 +52,12 @@ const nextConfig: NextConfig = {
   //   NEXT_DIST_DIR=.next-prod npx next start -p 3011
   distDir: process.env.NEXT_DIST_DIR || ".next",
   output: process.env.RAILWAY_ENVIRONMENT ? "standalone" : undefined,
+  experimental: {
+    // The Storybook Next/Vite plugin loads the tsconfig during browser-test
+    // startup. Keep that in-process; spawning tsc is unreliable on Windows
+    // when the test host is under load.
+    useTypeScriptCli: false,
+  },
   // Playwright is loaded lazily at runtime for the affiliate URL importer's
   // headless fallback; keep it external so it is never bundled.
   serverExternalPackages: ["playwright", "playwright-core"],

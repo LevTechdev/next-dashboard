@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 
 import { ActivityFeed } from "@/components/activity-feed";
+import { WorkspacePulse } from "@/components/dashboard/workspace-pulse";
 import { LinkedPlatformsBadge } from "@/components/linked-platforms-badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -595,6 +596,9 @@ export default function DashboardPage() {
           </Card>
         )}
       </div>
+
+      {/* Workspace pulse — quick-nav rail + animated activity matrix */}
+      <WorkspacePulse revenueData={data.revenueData} />
 
       {/* Activity Feed - Full width real-time stream */}
       <ActivityFeed />

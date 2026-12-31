@@ -9,7 +9,7 @@ export interface SsoFormInput {
   entryPoint: string;
   idpCert: string;
   spIssuer: string;
-  emailDomain: string;
+  emailDomains: string[];
 }
 
 /** i18n key returned when validation fails (resolved via the `sso` namespace). */
@@ -44,8 +44,7 @@ export function validateSsoForm(input: SsoFormInput, isEdit: boolean): SsoValida
   if (!input.name.trim()) return "nameRequired";
   if (!input.entryPoint.trim()) return "entryPointRequired";
   if (!isValidHttpUrl(input.entryPoint.trim())) return "invalidUrl";
-  if (input.emailDomain.trim() && !isValidEmailDomain(input.emailDomain))
-    return "invalidEmailDomain";
+  if (parseEmailDomains(input.emailDomains).invalid.length > 0) return "invalidEmailDomain";
   if (!isEdit && !input.idpCert.trim()) return "certRequiredOnSetup";
   return null;
 }
@@ -76,4 +75,46 @@ export function buildTestLoginUrl(tenantSlug: string | null | undefined): string
 export function normalizeEmailDomain(value: string): string | null {
   const trimmed = value.trim();
   return trimmed ? trimmed.toLowerCase() : null;
+}
+
+/** Lowercased domain part of an email address, or null when malformed. */
+export function emailDomainOf(email: string): string | null {
+  const trimmed = email.trim().toLowerCase();
+  const at = trimmed.lastIndexOf("@");
+  if (at <= 0 || at === trimmed.length - 1) return null;
+  const domain = trimmed.slice(at + 1);
+  return isValidEmailDomain(domain) ? domain : null;
+}
+
+/**
+ * Parse a comma/whitespace-separated list (or an API array) of email domains
+ * into normalized, de-duplicated valid domains plus the invalid entries.
+ */
+export function parseEmailDomains(value: string | string[] | null | undefined): {
+  domains: string[];
+  invalid: string[];
+} {
+  const raw = Array.isArray(value)
+    ? value.map((entry) => String(entry ?? "").trim()).filter(Boolean)
+    : String(value ?? "")
+        .split(/[\s,;]+/)
+        .map((entry) => entry.trim())
+        .filter(Boolean);
+
+  const domains: string[] = [];
+  const invalid: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    const domain = normalizeEmailDomain(entry);
+    if (!domain) continue;
+    if (!isValidEmailDomain(domain)) {
+      if (!invalid.includes(domain)) invalid.push(domain);
+      continue;
+    }
+    if (!seen.has(domain)) {
+      seen.add(domain);
+      domains.push(domain);
+    }
+  }
+  return { domains, invalid };
 }

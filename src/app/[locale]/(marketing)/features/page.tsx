@@ -1,6 +1,6 @@
 "use client";
 
-import { use } from "react";
+import { use, useRef } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { motion } from "framer-motion";
@@ -36,15 +36,40 @@ function BentoCard({
   children: React.ReactNode;
   gradient?: boolean;
 }) {
+  const spotlightRef = useRef<HTMLDivElement>(null);
+
+  // Pointer-follow spotlight written straight to CSS custom properties: the
+  // glow tracks the cursor without a React render per mouse move.
+  const handlePointerMove = (event: React.MouseEvent<HTMLDivElement>) => {
+    const node = spotlightRef.current;
+    if (!node) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    node.style.setProperty("--spot-x", `${event.clientX - rect.left}px`);
+    node.style.setProperty("--spot-y", `${event.clientY - rect.top}px`);
+  };
+
   return (
     <div
+      onMouseMove={handlePointerMove}
       className={cn(
-        "rounded-2xl border border-border bg-background p-5 overflow-hidden relative group transition-colors",
+        "group relative overflow-hidden rounded-2xl border border-border bg-background p-5",
+        "transition-[transform,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]",
+        "hover:-translate-y-1 hover:border-primary/40 hover:shadow-[0_20px_50px_-24px_hsl(var(--primary)/0.55)]",
+        "motion-reduce:transform-none motion-reduce:transition-none",
         gradient && "bg-gradient-to-br from-primary/5 to-primary/0",
         className,
       )}
     >
-      {children}
+      <div
+        ref={spotlightRef}
+        aria-hidden
+        className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300 group-hover:opacity-100"
+        style={{
+          background:
+            "radial-gradient(220px circle at var(--spot-x, 50%) var(--spot-y, 50%), hsl(var(--primary) / 0.14), transparent 70%)",
+        }}
+      />
+      <div className="relative">{children}</div>
     </div>
   );
 }

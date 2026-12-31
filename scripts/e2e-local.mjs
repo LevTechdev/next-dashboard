@@ -62,6 +62,11 @@ function buildEnv() {
   }
   // Deterministic copilot specs (see docs/e2e-run.md).
   if (!process.env.AI_MOCK) env.AI_MOCK = "1";
+  // The payment webhook simulator requires a signing secret at runtime. CI
+  // sets the same value in both workflows; give local runs the same default.
+  if (!process.env.WEBHOOK_SIMULATE_SECRET) {
+    env.WEBHOOK_SIMULATE_SECRET = "ci-e2e-webhook-simulator-secret";
+  }
   // The whole auth suite signs in from ONE IP. At the production budget
   // (10 attempts / 120s) the specs contend for the same sliding window, the
   // helper sleeps ~2 minutes mid-test, and previously-green specs fail at

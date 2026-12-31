@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { registerFreshUser } from "./helpers";
+import { FETCH_GATED, registerFreshUser } from "./helpers";
 import { execSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
@@ -52,6 +52,11 @@ function psql(sql: string): string {
 
 test.describe("Trial lifecycle", () => {
   test("register shows PRO trial chip, lapse downgrades to Starter", async ({ page }) => {
+    // Under the 2-worker local suite the signup + first billing fetch can queue
+    // behind parallel argon2 logins; give the whole flow and fetch-gated waits
+    // headroom instead of flaking at the 30s mark.
+    test.slow();
+
     const email = await registerFreshUser(page, {
       emailPrefix: "trial-lifecycle",
       name: "Trial Lifecycle",
@@ -77,13 +82,13 @@ test.describe("Trial lifecycle", () => {
     );
     expect(planName).toBe("Professional");
 
-    await page.goto("/en/billing");
+    await page.goto("/en/billing", { waitUntil: "domcontentloaded", timeout: 60_000 });
     const chip = page.getByTestId("usage-trial-chip");
-    await expect(chip).toBeVisible({ timeout: 30_000 });
+    await expect(chip).toBeVisible(FETCH_GATED);
     // Chip text is localized but always carries the days count.
     await expect(chip).toContainText(/\d+/);
     // Plan line should show the trial plan (Professional), not Starter.
-    await expect(page.getByTestId("usage-quota-card")).toContainText(/Professional/i);
+    await expect(page.getByTestId("usage-quota-card")).toContainText(/Professional/i, FETCH_GATED);
 
     // ── 2. Lapse the trial (what the sweep job acts on) ──────────────────
     psql(
@@ -92,14 +97,14 @@ test.describe("Trial lifecycle", () => {
     );
 
     // ── 3. Reload → chip gone, plan reads Starter (tier fallback) ────────
-    await page.goto("/en/billing");
-    await expect(page.getByTestId("usage-quota-card")).toBeVisible({ timeout: 30_000 });
+    await page.goto("/en/billing", { waitUntil: "domcontentloaded", timeout: 60_000 });
+    await expect(page.getByTestId("usage-quota-card")).toBeVisible(FETCH_GATED);
     await expect(chip).toHaveCount(0);
-    await expect(page.getByTestId("usage-quota-card")).toContainText(/Starter/i);
+    await expect(page.getByTestId("usage-quota-card")).toContainText(/Starter/i, FETCH_GATED);
     // PRO gates closed again: self-registered users are CLIENT, so instead
     // of the owner-facing upgrade CTA they get the read-only banner handing
     // them off to the workspace owner (assert the owner CTA is NOT shown).
     await expect(page.getByTestId("usage-upgrade-cta")).toHaveCount(0);
-    await expect(page.getByTestId("usage-client-banner")).toBeVisible();
+    await expect(page.getByTestId("usage-client-banner")).toBeVisible(FETCH_GATED);
   });
 });

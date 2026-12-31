@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { signToken, type AuthUser } from "@/lib/auth";
 import { ensureStarterSubscription, provisionPersonalTenant } from "@/lib/provisioning";
 import { logSecurityEvent } from "@/lib/security-events";
+import { resolveEnforcedSsoForEmail } from "@/lib/saml";
 import crypto from "crypto";
 
 export const dynamic = "force-dynamic";
@@ -166,6 +167,20 @@ export async function GET(request: Request) {
     let user = await prisma.user.findUnique({
       where: { email: userInfo.email },
     });
+
+    // Enforced SSO applies to Google sign-in too: an account or a brand-new
+    // signup on an enforced verified domain must not bypass the IdP.
+    const enforcedSso = await resolveEnforcedSsoForEmail(userInfo.email);
+    if (enforcedSso) {
+      await logSecurityEvent({
+        userId: user?.id ?? null,
+        type: "SSO_REQUIRED",
+        req: request,
+        metadata: { via: "google", provider: enforcedSso.name },
+        tenantId: user?.tenantId ?? enforcedSso.tenantId,
+      });
+      return NextResponse.redirect(new URL("/en/login?error=sso_required", request.url));
+    }
 
     if (!user) {
       // Auto-create user from Google profile into their OWN empty workspace —

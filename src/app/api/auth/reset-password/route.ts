@@ -1,6 +1,8 @@
 import { prisma } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { hashPassword } from "@/lib/auth";
+import { resolveEnforcedSsoForEmail } from "@/lib/saml";
+import { logSecurityEvent } from "@/lib/security-events";
 
 /**
  * POST /api/auth/reset-password
@@ -30,6 +32,21 @@ export async function POST(req: Request) {
 
     if (!user) {
       return NextResponse.json({ error: "Invalid or expired token" }, { status: 400 });
+    }
+
+    const enforcedSso = await resolveEnforcedSsoForEmail(user.email);
+    if (enforcedSso) {
+      await logSecurityEvent({
+        userId: user.id,
+        type: "SSO_REQUIRED",
+        req,
+        metadata: { via: "reset_password", provider: enforcedSso.name },
+        tenantId: user.tenantId,
+      });
+      return NextResponse.json(
+        { error: "SSO_REQUIRED", code: "SSO_REQUIRED", providerName: enforcedSso.name },
+        { status: 403 },
+      );
     }
 
     await prisma.user.update({

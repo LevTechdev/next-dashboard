@@ -7,6 +7,7 @@ import { LoaderCircleIcon } from "lucide-animated";
 import {
   Fingerprint,
   Building2,
+  Loader2,
   Eye,
   EyeOff,
   Timer,
@@ -32,6 +33,13 @@ import {
 } from "@/components/security/use-resend-cooldown";
 import { useAuth } from "@/hooks/use-auth";
 import { backupCodeStatus } from "@/lib/backup-code-status";
+import { safeRedirectPath } from "@/lib/safe-redirect";
+import { emailDomainOf } from "@/lib/sso";
+import {
+  readRecentSsoDomains,
+  rememberSsoDomain,
+  type RecentSsoDomain,
+} from "@/lib/recent-sso-domains";
 import { toast } from "sonner";
 
 import { useTranslations } from "next-intl";
@@ -102,10 +110,26 @@ function LoginForm() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  // Enterprise SSO shares the email field above; the request itself navigates
+  // away, so the button owns its own pending/error state instead of isLoading.
+  const [ssoLoading, setSsoLoading] = useState(false);
+  const [ssoError, setSsoError] = useState<string | null>(null);
+  const [recentSsoDomains, setRecentSsoDomains] = useState<RecentSsoDomain[]>([]);
+  const [discoveredSso, setDiscoveredSso] = useState<{
+    domain: string;
+    providerName: string;
+    enforced: boolean;
+  } | null>(null);
+  // Which chooser option owns the in-flight request. A single shared flag made
+  // BOTH the email-code and passkey cards spin whichever one the user picked.
+  const [chooserPending, setChooserPending] = useState<null | "email_otp" | "passkey">(null);
   const [totpRequired, setTotpRequired] = useState(false);
   const [view, setView] = useState("login");
   const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []); // eslint-disable-line react-hooks/set-state-in-effect
+  useEffect(() => {
+    setMounted(true);
+    setRecentSsoDomains(readRecentSsoDomains());
+  }, []);
   // True once the browser proves it can run a WebAuthn ceremony
   // (`navigator.credentials`). Rendering the passwordless button only after
   // this keeps SSR markup stable — the button is client-only by design, so
@@ -159,7 +183,7 @@ function LoginForm() {
   const { login } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirect = searchParams.get("redirect") || `/${locale}/dashboard`;
+  const redirect = safeRedirectPath(searchParams.get("redirect"), `/${locale}/dashboard`);
   const sessionNotice = searchParams.get("reason");
 
   // A dead session force-closes the dashboard onto this form with
@@ -218,6 +242,77 @@ function LoginForm() {
     storageKey: FORGOT_PASSWORD_COOLDOWN_KEY,
   });
 
+  const handleSsoLogin = async () => {
+    const address = email.trim();
+    if (!address) {
+      setSsoError(t("ssoEmailRequired"));
+      return;
+    }
+
+    setSsoLoading(true);
+    setSsoError(null);
+    try {
+      const res = await fetch(`/api/auth/saml/login?email=${encodeURIComponent(address)}`, {
+        headers: { Accept: "application/json" },
+      });
+      if (res.status === 404) {
+        setSsoError(t("ssoNotConfigured"));
+        return;
+      }
+      if (!res.ok) {
+        setSsoError(t("ssoFailed"));
+        return;
+      }
+      const data = (await res.json().catch(() => null)) as { redirectUrl?: string } | null;
+      if (!data?.redirectUrl) {
+        setSsoError(t("ssoFailed"));
+        return;
+      }
+      setRecentSsoDomains(rememberSsoDomain(address));
+      window.location.assign(data.redirectUrl);
+    } catch {
+      setSsoError(t("ssoFailed"));
+    } finally {
+      setSsoLoading(false);
+    }
+  };
+
+  // Domain discovery is a progressive enhancement: when the email domain is
+  // routed to an IdP we surface the provider and a one-click SSO shortcut.
+  const discoverSsoForEmail = async (address: string) => {
+    const domain = emailDomainOf(address);
+    if (!domain) {
+      setDiscoveredSso(null);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/auth/saml/discover?email=${encodeURIComponent(address)}`, {
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) {
+        setDiscoveredSso(null);
+        return;
+      }
+      const data = (await res.json().catch(() => null)) as {
+        sso?: boolean;
+        domain?: string;
+        providerName?: string;
+        enforced?: boolean;
+      } | null;
+      if (data?.sso && data.providerName) {
+        setDiscoveredSso({
+          domain: data.domain || domain,
+          providerName: data.providerName,
+          enforced: Boolean(data.enforced),
+        });
+      } else {
+        setDiscoveredSso(null);
+      }
+    } catch {
+      setDiscoveredSso(null);
+    }
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email || !password) {
@@ -257,6 +352,10 @@ function LoginForm() {
       if (result.success) {
         toast.success(t("welcomeBackToast"));
         router.push(redirect);
+      } else if (result.code === "SSO_REQUIRED" || result.error === "SSO_REQUIRED") {
+        toast.info(t("ssoRequiredRedirect"));
+        await handleSsoLogin();
+        return;
       } else if (result.error === "PASSWORD_RESET_REQUIRED") {
         // The account was secured by the alert email's "this wasn't me" link.
         // Sign-in stays closed until the password is replaced, so send the user
@@ -300,6 +399,7 @@ function LoginForm() {
 
   /** Send (or re-send) the email login challenge and switch to its entry step. */
   const requestEmailOtp = async () => {
+    setChooserPending("email_otp");
     setIsLoading(true);
     try {
       const result = await login(savedEmail, savedPassword, undefined, undefined, true);
@@ -324,6 +424,7 @@ function LoginForm() {
       toast.error(t("errorGeneric"));
     } finally {
       setIsLoading(false);
+      setChooserPending(null);
     }
   };
 
@@ -484,6 +585,7 @@ function LoginForm() {
   const handlePasskeySecondFactor = async () => {
     if (secondFactorLocked()) return;
     totpSubmittingRef.current = true;
+    setChooserPending("passkey");
     setIsLoading(true);
     try {
       const optionsRes = await fetch("/api/auth/webauthn/authenticate/options", {
@@ -530,6 +632,7 @@ function LoginForm() {
     } catch {
       // User dismissed the browser's passkey prompt — not a failure toast.
     } finally {
+      setChooserPending(null);
       if (!secondFactorSettledRef.current) {
         totpSubmittingRef.current = false;
         setIsLoading(false);
@@ -702,12 +805,13 @@ function LoginForm() {
                       {/* Emailed code — same account, different channel */}
                       <button
                         type="button"
-                        disabled={isLoading}
+                        disabled={chooserPending !== null}
+                        aria-busy={chooserPending === "email_otp"}
                         onClick={() => void requestEmailOtp()}
                         className="w-full flex items-center gap-4 p-4 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white/60 dark:bg-zinc-900/60 text-left transition-all duration-200 hover:border-primary/50 hover:shadow-md cursor-pointer group disabled:opacity-60 disabled:pointer-events-none"
                       >
                         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
-                          {isLoading ? (
+                          {chooserPending === "email_otp" ? (
                             <LoaderCircleIcon className="h-5 w-5 shrink-0 animate-spin" />
                           ) : (
                             <MailIcon className="h-5 w-5" />
@@ -717,8 +821,13 @@ function LoginForm() {
                           <span className="block text-sm font-semibold text-zinc-900 dark:text-white">
                             {t("useEmailCode")}
                           </span>
-                          <span className="block text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                            {t("useEmailCodeDesc")}
+                          <span
+                            className="block text-xs text-zinc-500 dark:text-zinc-400 mt-0.5"
+                            aria-live="polite"
+                          >
+                            {chooserPending === "email_otp"
+                              ? t("sendingCode")
+                              : t("useEmailCodeDesc")}
                           </span>
                         </span>
                         <ChevronRightIcon className="h-4 w-4 text-zinc-400 group-hover:translate-x-0.5 transition-transform" />
@@ -728,7 +837,7 @@ function LoginForm() {
                           device (and its app) is gone for good. */}
                       <button
                         type="button"
-                        disabled={isLoading}
+                        disabled={chooserPending !== null}
                         onClick={() => {
                           setVerifyMethod("backup_code");
                           setBackupCodeInput("");
@@ -757,12 +866,13 @@ function LoginForm() {
                       {hasPasskeys && (
                         <button
                           type="button"
-                          disabled={isLoading}
+                          disabled={chooserPending !== null}
+                          aria-busy={chooserPending === "passkey"}
                           onClick={() => void handlePasskeySecondFactor()}
                           className="w-full flex items-center gap-4 p-4 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white/60 dark:bg-zinc-900/60 text-left transition-all duration-200 hover:border-primary/50 hover:shadow-md cursor-pointer group disabled:opacity-60 disabled:pointer-events-none"
                         >
                           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary group-hover:bg-primary group-hover:text-primary-foreground transition-colors">
-                            {isLoading ? (
+                            {chooserPending === "passkey" ? (
                               <LoaderCircleIcon className="h-5 w-5 shrink-0 animate-spin" />
                             ) : (
                               <Fingerprint className="h-5 w-5" />
@@ -772,8 +882,13 @@ function LoginForm() {
                             <span className="block text-sm font-semibold text-zinc-900 dark:text-white">
                               {t("usePasskey")}
                             </span>
-                            <span className="block text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
-                              {t("usePasskeyDesc")}
+                            <span
+                              className="block text-xs text-zinc-500 dark:text-zinc-400 mt-0.5"
+                              aria-live="polite"
+                            >
+                              {chooserPending === "passkey"
+                                ? t("waitingForPasskey")
+                                : t("usePasskeyDesc")}
                             </span>
                           </span>
                           <ChevronRightIcon className="h-4 w-4 text-zinc-400 group-hover:translate-x-0.5 transition-transform" />
@@ -1335,11 +1450,69 @@ function LoginForm() {
                       type="email"
                       placeholder={t("emailPlaceholder")}
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={(e) => {
+                        setEmail(e.target.value);
+                        setDiscoveredSso(null);
+                      }}
+                      onBlur={(e) => void discoverSsoForEmail(e.target.value)}
+                      // Keep the controlled fields inert until React has hydrated.
+                      // A keystroke accepted by the browser before hydration updates
+                      // the DOM but not React state, leaving the visible text and the
+                      // submit button out of sync (it stays disabled). Disabling the
+                      // fields until mount makes that race impossible.
+                      disabled={!mounted}
                       className="h-12 bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 focus:border-primary focus:ring-primary/40 rounded-xl"
                       required
                     />
                   </div>
+
+                  {discoveredSso && (
+                    <div
+                      data-testid="sso-discovered"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2"
+                    >
+                      <p className="text-xs text-zinc-600 dark:text-zinc-300">
+                        {discoveredSso.enforced
+                          ? t("ssoRequiredWith", { provider: discoveredSso.providerName })
+                          : t("ssoDiscovered", { provider: discoveredSso.providerName })}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleSsoLogin()}
+                        disabled={ssoLoading}
+                        className="shrink-0 rounded-md px-2 py-1 text-xs font-semibold text-primary hover:bg-primary/10 disabled:opacity-60"
+                      >
+                        {t("ssoContinueWith", { provider: discoveredSso.providerName })}
+                      </button>
+                    </div>
+                  )}
+
+                  {recentSsoDomains.length > 0 && (
+                    <div
+                      role="group"
+                      aria-label={t("ssoRecentDomains")}
+                      className="flex flex-wrap items-center gap-1.5 md:flex-nowrap"
+                    >
+                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
+                        <Building2 className="h-3 w-3" aria-hidden />
+                        {t("ssoRecentDomainsShort")}
+                      </span>
+                      {recentSsoDomains.map((entry) => (
+                        <button
+                          key={entry.domain}
+                          type="button"
+                          onClick={() => {
+                            setEmail(entry.email);
+                            setSsoError(null);
+                          }}
+                          aria-label={t("ssoUseRecentDomain", { domain: entry.domain })}
+                          className="inline-flex h-6 shrink-0 items-center rounded-full border border-zinc-200 bg-white px-2 text-[11px] font-medium text-zinc-600 transition-colors hover:border-primary/50 hover:text-primary dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                        >
+                          {entry.domain}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
@@ -1358,6 +1531,8 @@ function LoginForm() {
                         placeholder={t("passwordPlaceholder")}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
+                        // See the email field above: no pre-hydration input.
+                        disabled={!mounted}
                         className="h-12 bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 focus:border-primary focus:ring-primary/40 rounded-xl pr-10"
                         required
                       />
@@ -1386,7 +1561,7 @@ function LoginForm() {
                   <Button
                     type="submit"
                     className="w-full h-12 text-sm font-medium text-primary-foreground bg-accent-gradient rounded-xl shadow-lg shadow-primary/20 mt-2"
-                    disabled={!email || !password || isLoading}
+                    disabled={!mounted || !email || !password || isLoading}
                   >
                     {isLoading ? (
                       <>
@@ -1448,12 +1623,32 @@ function LoginForm() {
                     </button>
                   )}
                   <button
+                    onClick={() => void handleSsoLogin()}
                     type="button"
-                    className="flex-1 h-12 border border-zinc-200 rounded-xl flex items-center justify-center hover:bg-zinc-50 transition-colors"
+                    disabled={ssoLoading}
+                    aria-busy={ssoLoading}
+                    aria-label={t("ssoSignIn")}
+                    title={t("ssoSignIn")}
+                    className="flex-1 h-12 border border-zinc-200 rounded-xl flex items-center justify-center hover:bg-zinc-50 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    <Building2 className="h-5 w-5 text-zinc-700" />
+                    {ssoLoading ? (
+                      <Loader2 className="h-5 w-5 animate-spin text-zinc-500" />
+                    ) : (
+                      <Building2 className="h-5 w-5 text-zinc-700" />
+                    )}
                   </button>
                 </div>
+
+                {ssoLoading && (
+                  <p role="status" className="mt-3 text-center text-xs text-zinc-500">
+                    {t("ssoRedirecting")}
+                  </p>
+                )}
+                {ssoError && (
+                  <p role="alert" className="mt-3 text-center text-xs font-medium text-red-600">
+                    {ssoError}
+                  </p>
+                )}
 
                 <p className="mt-8 text-center text-sm text-zinc-500 font-medium">
                   {t("noAccount")}{" "}
@@ -1465,9 +1660,11 @@ function LoginForm() {
                   </Link>
                 </p>
 
-                <p className="mt-2 text-center text-xs text-zinc-400">
-                  Demo: nextdashboards@gmail.com / admin123
-                </p>
+                {process.env.NODE_ENV !== "production" && (
+                  <p className="mt-2 text-center text-xs text-zinc-400">
+                    Demo: nextdashboards@gmail.com / admin123
+                  </p>
+                )}
               </>
             )}
           </div>

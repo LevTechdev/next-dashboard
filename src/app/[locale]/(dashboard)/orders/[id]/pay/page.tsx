@@ -269,7 +269,7 @@ export default function OrderQrisCheckoutPage() {
                   <Button className="w-full sm:w-auto">View Order Details</Button>
                 </Link>
                 <a
-                  href={`/api/orders/${order.id}/invoice`}
+                  href={`/api/orders/${order.id}/invoice?format=pdf`}
                   target="_blank"
                   rel="noopener noreferrer"
                 >

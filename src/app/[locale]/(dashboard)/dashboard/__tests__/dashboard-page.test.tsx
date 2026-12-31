@@ -157,7 +157,7 @@ describe("Dashboard Page", () => {
   it("renders chart sections", () => {
     (useRealtimeData as any).mockReturnValue(loadedState);
     render(<DashboardPage />);
-    expect(screen.getByText("Revenue Overview")).toBeInTheDocument();
+    expect(screen.getAllByText("Revenue Overview").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Sales by Channel")).toBeInTheDocument();
   });
 

@@ -7,7 +7,7 @@ export default defineConfig({
     environment: "node",
     pool: "vmThreads",
     include: ["src/app/api/__tests__/**/*.test.ts"],
-    exclude: ["**/node_modules/**", "**/my-app/**"],
+    exclude: ["**/node_modules/**", "**/my-app/**", ".tmp/**"],
     server: {
       deps: {
         inline: ["next", "next-intl"],

@@ -1,6 +1,21 @@
-.env
-.env.local
-.env.*.local
-*.db
-prisma/*.db
+# Local build and test output
 .next
+.next/
+.next-*
+.next-*/
+.tmp
+.tmp/
+node_modules
+node_modules/
+coverage/
+playwright-report/
+test-results/
+api-single-logs/
+supabase/.temp/
+
+# Local runtime/debug artifacts
+*.log
+.env*
+
+# Vercel link metadata is local-only
+.vercel/

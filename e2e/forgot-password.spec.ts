@@ -157,7 +157,9 @@ test.describe("Forgot Password", () => {
     // No token → inline error state + a link back to forgot-password. (The
     // localized copy says "reset token", not "reset link"; the back-link reads
     // "Forgot your password?", not the old "Forgot Password?" heading copy.)
-    await expect(page.getByText("Invalid or expired reset token")).toBeVisible();
+    await expect(
+      page.getByText("Invalid or expired reset token").filter({ visible: true }),
+    ).toBeVisible();
     await expect(page.getByRole("link", { name: "Forgot your password?" })).toBeVisible();
   });
 
