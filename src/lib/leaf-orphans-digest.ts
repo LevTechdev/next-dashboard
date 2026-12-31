@@ -34,6 +34,17 @@ export interface LeafOrphansDigestResult {
   /** True when the verdict was not "Needs reconciliation" and nothing was sent. */
   skipped?: boolean;
   reason?: string;
+  webhook?: { sent: boolean; reason?: string };
+}
+
+export interface LeafOrphansDigestHistoryEntry {
+  at: string;
+  day: string;
+  kind: "scheduled" | "forced" | "resend";
+  recipients: number;
+  namedRows: number;
+  channels: { email: number; webhook: boolean };
+  webhookReason?: string;
 }
 
 /** Outcome of an operator-requested test digest (see sendTestLeafOrphansDigest). */
@@ -47,6 +58,7 @@ export interface TestLeafOrphansDigestResult {
   /** Machine-readable why-not, so callers can localize the refusal. */
   code?: "clean" | "no-recipient";
   reason?: string;
+  webhook?: { sent: boolean; reason?: string };
 }
 
 /** UTC calendar day key — dedupes the digest to one send per day. */
@@ -68,6 +80,83 @@ export function digestTableLines(tables: Record<string, OrphanEntry>): string[] 
 
 /** The named refs an operator can act on, capped so one mega-report stays readable. */
 const MAX_SAMPLES = 12;
+const HISTORY_LIMIT = 25;
+
+function digestMarkerPath(): string {
+  return `${process.cwd()}/data/leaf-orphans-digest-sent.json`;
+}
+
+/** Recent digest sends, newest first (the admin panel renders the first few). */
+export async function readLeafOrphansDigestHistory(): Promise<LeafOrphansDigestHistoryEntry[]> {
+  const fs = await import("node:fs");
+  try {
+    const parsed = JSON.parse(fs.readFileSync(digestMarkerPath(), "utf-8")) as {
+      history?: LeafOrphansDigestHistoryEntry[];
+    };
+    return [...(parsed.history ?? [])].reverse().slice(0, 10);
+  } catch {
+    return [];
+  }
+}
+
+async function recordDigestHistory(entry: LeafOrphansDigestHistoryEntry): Promise<void> {
+  const fs = await import("node:fs");
+  let existing: { day?: string; at?: string; history?: LeafOrphansDigestHistoryEntry[] } = {};
+  try {
+    existing = JSON.parse(fs.readFileSync(digestMarkerPath(), "utf-8"));
+  } catch {
+    // First recorded send.
+  }
+  const history = [...(existing.history ?? []), entry].slice(-HISTORY_LIMIT);
+  try {
+    fs.mkdirSync(`${process.cwd()}/data`, { recursive: true });
+    const scheduled = entry.kind !== "resend";
+    const day = scheduled ? entry.day : existing.day;
+    const at = scheduled ? entry.at : existing.at;
+    fs.writeFileSync(
+      digestMarkerPath(),
+      `${JSON.stringify({ ...(day ? { day } : {}), ...(at ? { at } : {}), history }, null, 2)}\n`,
+    );
+  } catch {
+    // Best-effort: losing the marker only risks a duplicate send on restart.
+  }
+}
+
+/** Push the digest to a Slack-compatible incoming webhook (if configured). */
+export async function sendLeafOrphansWebhook(payload: {
+  total: number;
+  tables: string[];
+  samples: string[];
+  dashboardUrl?: string;
+}): Promise<{ sent: boolean; reason?: string }> {
+  const url = process.env.LEAF_ORPHANS_WEBHOOK_URL;
+  if (!url) return { sent: false, reason: "webhook not configured" };
+  const text = [
+    `Leaf-sync orphans need reconciliation — ${payload.total} rows`,
+    ...payload.tables,
+    ...(payload.samples.length ? [`Samples: ${payload.samples.join(", ")}`] : []),
+    ...(payload.dashboardUrl ? [payload.dashboardUrl] : []),
+  ].join("\n");
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text,
+        source: "next-dashboard",
+        total: payload.total,
+        tables: payload.tables,
+        samples: payload.samples,
+        ...(payload.dashboardUrl ? { dashboardUrl: payload.dashboardUrl } : {}),
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return { sent: false, reason: `webhook returned HTTP ${res.status}` };
+    return { sent: true };
+  } catch (err) {
+    return { sent: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
 
 export function digestSamples(tables: Record<string, OrphanEntry>): string[] {
   return Object.entries(tables)
@@ -155,14 +244,112 @@ export async function runLeafOrphansDigest(
     });
   }
 
-  try {
-    fs.mkdirSync(`${process.cwd()}/data`, { recursive: true });
-    fs.writeFileSync(markerPath, `${JSON.stringify({ day, at: now.toISOString() }, null, 2)}\n`);
-  } catch {
-    // Best-effort: losing the marker only risks a duplicate send on restart.
+  const webhook = await sendLeafOrphansWebhook({
+    total: summary.total,
+    tables,
+    samples,
+    dashboardUrl,
+  });
+  await recordDigestHistory({
+    at: now.toISOString(),
+    day,
+    kind: opts.force ? "forced" : "scheduled",
+    recipients: recipients.length,
+    namedRows: summary.unacknowledgedSamples,
+    channels: { email: recipients.length, webhook: webhook.sent },
+    ...(webhook.sent ? {} : { webhookReason: webhook.reason }),
+  });
+
+  return {
+    queued: recipients.length,
+    namedRows: summary.unacknowledgedSamples,
+    webhook: { sent: webhook.sent, ...(webhook.reason ? { reason: webhook.reason } : {}) },
+  };
+}
+
+/**
+ * Operator-triggered resend to every active admin. Unlike the scheduled job it
+ * ignores the per-day marker, but it still appends to the shared send history
+ * and fires the configured webhook so the ops trail stays complete.
+ */
+export async function resendLeafOrphansDigest(
+  opts: {
+    now?: Date;
+    recipients?: Array<{ id?: string | null; email: string; tenantId?: string | null }>;
+  } = {},
+): Promise<TestLeafOrphansDigestResult> {
+  const now = opts.now ?? new Date();
+  const summary = await summarizeLeafOrphans(await readRawLeafOrphanReport());
+  const mailMisconfigured = describeMailConfiguration().warnings.length > 0;
+  if (summary.state === "ok") {
+    return {
+      ok: false,
+      mailQueued: 0,
+      mailMisconfigured,
+      namedRows: 0,
+      code: "clean",
+      reason: "the mirror is complete — nothing to resend",
+    };
   }
 
-  return { queued: recipients.length, namedRows: summary.unacknowledgedSamples };
+  let recipients = opts.recipients;
+  if (!recipients) {
+    const admins = await prisma.user.findMany({
+      where: { role: "ADMIN", isActive: true },
+      select: { id: true, email: true, tenantId: true },
+      orderBy: { createdAt: "asc" },
+    });
+    recipients = admins.filter((a): a is typeof a & { email: string } => !!a.email);
+  }
+  if (recipients.length === 0) {
+    return {
+      ok: false,
+      mailQueued: 0,
+      mailMisconfigured,
+      namedRows: summary.unacknowledgedSamples,
+      code: "no-recipient",
+      reason: "no recipient with an email address",
+    };
+  }
+
+  const tables = digestTableLines(summary.tables);
+  const samples = digestSamples(summary.tables);
+  const appUrl = process.env.APP_URL || process.env.NEXT_PUBLIC_APP_URL || "";
+  const dashboardUrl = appUrl ? `${appUrl}/admin` : undefined;
+
+  for (const admin of recipients) {
+    await enqueueEmail({
+      to: admin.email,
+      template: "leaf_orphans_digest",
+      params: { total: summary.total, tables, samples, ...(dashboardUrl ? { dashboardUrl } : {}) },
+      userId: admin.id ?? undefined,
+      tenantId: admin.tenantId ?? undefined,
+    });
+  }
+
+  const webhook = await sendLeafOrphansWebhook({
+    total: summary.total,
+    tables,
+    samples,
+    dashboardUrl,
+  });
+  await recordDigestHistory({
+    at: now.toISOString(),
+    day: utcDay(now),
+    kind: "resend",
+    recipients: recipients.length,
+    namedRows: summary.unacknowledgedSamples,
+    channels: { email: recipients.length, webhook: webhook.sent },
+    ...(webhook.sent ? {} : { webhookReason: webhook.reason }),
+  });
+
+  return {
+    ok: true,
+    mailQueued: recipients.length,
+    mailMisconfigured,
+    namedRows: summary.unacknowledgedSamples,
+    webhook: { sent: webhook.sent, ...(webhook.reason ? { reason: webhook.reason } : {}) },
+  };
 }
 
 /**

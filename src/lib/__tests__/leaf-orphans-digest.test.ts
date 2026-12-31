@@ -41,6 +41,7 @@ function stubAdmins(
 
 beforeEach(() => {
   vi.clearAllMocks();
+  delete process.env.LEAF_ORPHANS_WEBHOOK_URL;
   root = fs.mkdtempSync(path.join(process.cwd(), ".tmp-orphan-digest-"));
   vi.spyOn(process, "cwd").mockReturnValue(root);
   stubAdmins([{ id: "admin-1", email: "ops@example.com", tenantId: "tenant-1" }]);
@@ -126,6 +127,46 @@ describe("runLeafOrphansDigest", () => {
     const result = await mod.runLeafOrphansDigest({ force: true });
     expect(result).toMatchObject({ queued: 0, skipped: true, reason: expect.any(String) });
     expect(enqueueEmail).not.toHaveBeenCalled();
+  });
+
+  it("posts the digest to the configured webhook/Slack channel", async () => {
+    seedWatermark(NAMED);
+    const previousUrl = process.env.LEAF_ORPHANS_WEBHOOK_URL;
+    const previousFetch = global.fetch;
+    const mockFetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    process.env.LEAF_ORPHANS_WEBHOOK_URL = "https://hooks.example.test/slack";
+    global.fetch = mockFetch as unknown as typeof fetch;
+    try {
+      const result = await mod.runLeafOrphansDigest({ force: true });
+      expect(result.webhook).toEqual({ sent: true });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe("https://hooks.example.test/slack");
+      expect(init.method).toBe("POST");
+      const payload = JSON.parse(String(init.body));
+      expect(payload.text).toContain("Leaf-sync orphans need reconciliation");
+      expect(payload.tables).toEqual([
+        "SecurityEvent: 2850 rows cannot sync",
+        "Session: 97 rows cannot sync",
+      ]);
+    } finally {
+      global.fetch = previousFetch;
+      if (previousUrl === undefined) delete process.env.LEAF_ORPHANS_WEBHOOK_URL;
+      else process.env.LEAF_ORPHANS_WEBHOOK_URL = previousUrl;
+    }
+  });
+
+  it("records send history and supports an operator resend", async () => {
+    seedWatermark(NAMED);
+    const now = new Date("2026-09-26T10:00:00Z");
+    await mod.runLeafOrphansDigest({ now });
+    await mod.resendLeafOrphansDigest({ now });
+
+    expect(enqueueEmail).toHaveBeenCalledTimes(2);
+    const history = await mod.readLeafOrphansDigestHistory();
+    expect(history).toHaveLength(2);
+    expect(history[0]).toMatchObject({ kind: "resend", recipients: 1, namedRows: 3 });
+    expect(history[1]).toMatchObject({ kind: "scheduled", recipients: 1, namedRows: 3 });
   });
 });
 

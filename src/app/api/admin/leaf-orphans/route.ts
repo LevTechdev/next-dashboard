@@ -9,7 +9,11 @@ import {
   readRawLeafOrphanReport,
   summarizeLeafOrphans,
 } from "@/lib/leaf-orphans-admin";
-import { sendTestLeafOrphansDigest } from "@/lib/leaf-orphans-digest";
+import {
+  readLeafOrphansDigestHistory,
+  resendLeafOrphansDigest,
+  sendTestLeafOrphansDigest,
+} from "@/lib/leaf-orphans-digest";
 import { runCli, type ExecFileAsync } from "@/lib/run-cli";
 
 export const dynamic = "force-dynamic";
@@ -56,7 +60,11 @@ export async function GET(req: Request) {
   }
 
   const summary = await summarizeLeafOrphans(await readRawLeafOrphanReport());
-  return NextResponse.json({ ...summary, checkedAt: new Date().toISOString() });
+  return NextResponse.json({
+    ...summary,
+    checkedAt: new Date().toISOString(),
+    digestHistory: await readLeafOrphansDigestHistory(),
+  });
 }
 
 /**
@@ -143,6 +151,27 @@ export async function POST(req: Request) {
       ok: true,
       emailQueued: result.mailQueued,
       mailMisconfigured: result.mailMisconfigured,
+    });
+  }
+
+  if (body.action === "resend-digest") {
+    const result = await resendLeafOrphansDigest();
+    if (!result.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          reason: result.reason,
+          code: result.code,
+          mailMisconfigured: result.mailMisconfigured,
+        },
+        { status: 400 },
+      );
+    }
+    return NextResponse.json({
+      ok: true,
+      emailQueued: result.mailQueued,
+      mailMisconfigured: result.mailMisconfigured,
+      webhook: result.webhook,
     });
   }
 

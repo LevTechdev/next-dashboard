@@ -38,12 +38,22 @@ interface OrphanEntry {
   samples?: string[];
 }
 
+interface DigestHistoryEntry {
+  at: string;
+  day: string;
+  kind: "scheduled" | "forced" | "resend";
+  recipients: number;
+  namedRows: number;
+  channels: { email: number; webhook: boolean };
+}
+
 interface LeafOrphans {
   state: "ok" | "warn" | "bad";
   total: number;
   unacknowledgedSamples: number;
   tables: Record<string, OrphanEntry>;
   checkedAt: string;
+  digestHistory?: DigestHistoryEntry[];
 }
 
 /** One table's line: "Table: N rows cannot sync" + up to its 6 samples. */
@@ -68,6 +78,7 @@ export function LeafOrphansCard() {
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [sendingTest, setSendingTest] = useState(false);
+  const [resending, setResending] = useState(false);
   const [retiring, setRetiring] = useState(false);
   const [confirmingAck, setConfirmingAck] = useState(false);
   const [acking, setAcking] = useState(false);
@@ -155,6 +166,36 @@ export function LeafOrphansCard() {
       setSendingTest(false);
     }
   }, [t]);
+
+  const resendDigest = useCallback(async () => {
+    setResending(true);
+    try {
+      const res = await fetch("/api/admin/leaf-orphans", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "resend-digest" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        emailQueued?: number;
+        code?: string;
+        reason?: string;
+      };
+      if (!res.ok || data.ok !== true) {
+        throw new Error(
+          data.code === "clean"
+            ? t("leafOrphansTestClean")
+            : (data.reason ?? t("leafOrphansResendFailed")),
+        );
+      }
+      toast.success(t("leafOrphansResendQueued", { count: data.emailQueued ?? 1 }));
+      await fetchReport();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t("leafOrphansResendFailed"));
+    } finally {
+      setResending(false);
+    }
+  }, [t, fetchReport]);
 
   /**
    * Warn-state retirement: every remaining count names no row, so acking the
@@ -280,16 +321,28 @@ export function LeafOrphansCard() {
                 </Button>
               ))}
             {report && report.state !== "ok" && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={sendTest}
-                disabled={sendingTest}
-                data-testid="leaf-orphans-test-digest"
-              >
-                <MailIcon size={14} className={cn(sendingTest && "animate-pulse")} />
-                {t("leafOrphansTestDigest")}
-              </Button>
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={sendTest}
+                  disabled={sendingTest}
+                  data-testid="leaf-orphans-test-digest"
+                >
+                  <MailIcon size={14} className={cn(sendingTest && "animate-pulse")} />
+                  {t("leafOrphansTestDigest")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={resendDigest}
+                  disabled={resending}
+                  data-testid="leaf-orphans-resend-digest"
+                >
+                  <MailIcon size={14} className={cn(resending && "animate-pulse")} />
+                  {t("leafOrphansResendDigest")}
+                </Button>
+              </>
             )}
             <Button
               variant="outline"
@@ -362,6 +415,36 @@ export function LeafOrphansCard() {
               </div>
             )}
             <p className="text-[11px] text-muted-foreground">{t("leafOrphansHowTo")}</p>
+          </div>
+        )}
+        {!error && report && (
+          <div
+            className="mt-4 space-y-2 border-t border-zinc-100 pt-3 dark:border-zinc-800"
+            data-testid="leaf-orphans-digest-history"
+          >
+            <p className="text-xs font-semibold">{t("leafOrphansDigestHistory")}</p>
+            {(report.digestHistory ?? []).length === 0 ? (
+              <p className="text-[11px] text-muted-foreground">
+                {t("leafOrphansDigestHistoryEmpty")}
+              </p>
+            ) : (
+              <ul className="space-y-1">
+                {(report.digestHistory ?? []).slice(0, 5).map((entry, index) => (
+                  <li
+                    key={`${entry.at}-${index}`}
+                    className="text-[11px] text-muted-foreground"
+                    data-testid="leaf-orphans-digest-history-entry"
+                  >
+                    {t("leafOrphansDigestHistoryEntry", {
+                      when: new Date(entry.at).toLocaleString(),
+                      recipients: entry.recipients,
+                      rows: entry.namedRows,
+                    })}
+                    {entry.channels?.webhook ? ` · ${t("leafOrphansDigestWebhookSent")}` : ""}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
       </CardContent>

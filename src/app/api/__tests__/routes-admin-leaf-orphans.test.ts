@@ -19,6 +19,8 @@ const mockFindUser = vi.fn();
 const mockAckRefs = vi.fn();
 const mockAckStragglers = vi.fn();
 const mockSendTestDigest = vi.fn();
+const mockReadDigestHistory = vi.fn();
+const mockResendDigest = vi.fn();
 
 vi.mock("@/lib/api-guard", () => ({
   requireAuth: mockRequireAuth,
@@ -34,6 +36,8 @@ vi.mock("@/lib/email", () => ({
 vi.mock("@/lib/leaf-orphans-digest", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   sendTestLeafOrphansDigest: (...args: unknown[]) => mockSendTestDigest(...args),
+  readLeafOrphansDigestHistory: (...args: unknown[]) => mockReadDigestHistory(...args),
+  resendLeafOrphansDigest: (...args: unknown[]) => mockResendDigest(...args),
 }));
 vi.mock("@/lib/scheduler", () => ({
   readLeafOrphanReport: mockReadReport,
@@ -75,6 +79,7 @@ const req = () => new Request("http://localhost/api/admin/leaf-orphans");
 describe("GET /api/admin/leaf-orphans", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockReadDigestHistory.mockResolvedValue([]);
   });
 
   it("refuses non-admin users", async () => {
@@ -94,6 +99,8 @@ describe("GET /api/admin/leaf-orphans", () => {
     expect(body.state).toBe("ok");
     expect(body.total).toBe(0);
     expect(body.tables).toEqual({});
+    expect(body.digestHistory).toEqual([]);
+    expect(mockReadDigestHistory).toHaveBeenCalledTimes(1);
   });
 
   it("reports bad while the report still names unacknowledged rows", async () => {
@@ -345,5 +352,59 @@ describe("POST /api/admin/leaf-orphans (test-digest)", () => {
     const body = await res.json();
     expect(body.ok).toBe(true);
     expect(body.mailMisconfigured).toBe(true);
+  });
+});
+
+describe("POST /api/admin/leaf-orphans (resend-digest)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  const resendReq = () =>
+    new Request("http://localhost/api/admin/leaf-orphans", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "resend-digest" }),
+    });
+
+  it("refuses non-admin users before queueing", async () => {
+    authed("USER");
+    const res = await route.POST(resendReq());
+    expect(res.status).toBe(403);
+    expect(mockResendDigest).not.toHaveBeenCalled();
+  });
+
+  it("queues the resend and echoes webhook delivery", async () => {
+    authed("ADMIN");
+    mockResendDigest.mockResolvedValue({
+      ok: true,
+      mailQueued: 2,
+      mailMisconfigured: false,
+      namedRows: 3,
+      webhook: { sent: true },
+    });
+    const res = await route.POST(resendReq());
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ok: true,
+      emailQueued: 2,
+      mailMisconfigured: false,
+      webhook: { sent: true },
+    });
+  });
+
+  it("turns a clean-report refusal into a localized 400", async () => {
+    authed("ADMIN");
+    mockResendDigest.mockResolvedValue({
+      ok: false,
+      mailQueued: 0,
+      mailMisconfigured: false,
+      namedRows: 0,
+      code: "clean",
+      reason: "the mirror is complete — nothing to resend",
+    });
+    const res = await route.POST(resendReq());
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ ok: false, code: "clean" });
   });
 });
