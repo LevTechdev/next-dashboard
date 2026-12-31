@@ -82,6 +82,10 @@ export async function GET(req: Request) {
     enforceSso: Boolean(conn.enforceSso),
     verifications,
     enabled: conn.enabled,
+    scimEnabled: Boolean(conn.scimEnabled),
+    scimTokenConfigured: Boolean(conn.scimTokenHash),
+    scimTokenHint: conn.scimTokenHint ?? null,
+    scimUpdatedAt: conn.scimUpdatedAt?.toISOString() ?? null,
     idpCertConfigured: Boolean(conn.idpCert),
     tenantSlug: tenant?.slug ?? null,
   });

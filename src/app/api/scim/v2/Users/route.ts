@@ -1,0 +1,106 @@
+import type { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/db";
+import {
+  authenticateScim,
+  parseScimFilter,
+  parseScimPagination,
+  scimActiveFromBody,
+  scimEmailFromBody,
+  scimError,
+  scimListResponse,
+  scimNameFromBody,
+  scimResponse,
+  scimUnauthorized,
+  toScimUser,
+} from "@/lib/scim";
+
+export const dynamic = "force-dynamic";
+
+const userSelect = {
+  id: true,
+  name: true,
+  email: true,
+  isActive: true,
+  createdAt: true,
+  updatedAt: true,
+} satisfies Prisma.UserSelect;
+
+/** GET /api/scim/v2/Users — list provisioned users in the token's workspace. */
+export async function GET(req: Request) {
+  const conn = await authenticateScim(req);
+  if (!conn) return scimUnauthorized();
+
+  const url = new URL(req.url);
+  const { startIndex, count } = parseScimPagination(url);
+  const rawFilter = url.searchParams.get("filter");
+  let where: Prisma.UserWhereInput = { tenantId: conn.tenantId };
+  if (rawFilter) {
+    const filter = parseScimFilter(rawFilter);
+    if (!filter) return scimError(400, "Malformed filter expression", "invalidFilter");
+    if (
+      (filter.attribute === "userName" || filter.attribute === "emails.value") &&
+      (filter.operator === "eq" || filter.operator === "co")
+    ) {
+      where = {
+        ...where,
+        email:
+          filter.operator === "eq"
+            ? filter.value.toLowerCase()
+            : { contains: filter.value.toLowerCase(), mode: "insensitive" },
+      };
+    } else if (filter.attribute === "active" && filter.operator === "eq") {
+      where = { ...where, isActive: filter.value === "true" };
+    } else {
+      return scimError(400, `Unsupported filter: ${rawFilter}`, "invalidFilter");
+    }
+  }
+
+  const [totalResults, users] = await Promise.all([
+    prisma.user.count({ where }),
+    prisma.user.findMany({
+      where,
+      orderBy: { createdAt: "asc" },
+      skip: startIndex - 1,
+      take: count,
+      select: userSelect,
+    }),
+  ]);
+  return scimResponse(
+    scimListResponse(
+      users.map((user) => toScimUser(user)),
+      totalResults,
+      startIndex,
+    ),
+  );
+}
+
+/** POST /api/scim/v2/Users — create a workspace user from a SCIM request. */
+export async function POST(req: Request) {
+  const conn = await authenticateScim(req);
+  if (!conn) return scimUnauthorized();
+
+  const body = await req.json().catch(() => null);
+  const email = scimEmailFromBody(body);
+  if (!email) {
+    return scimError(400, "userName must be a valid email address", "invalidValue");
+  }
+
+  const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+  if (existing) {
+    return scimError(409, "A user with this userName already exists", "uniqueness");
+  }
+
+  const user = await prisma.user.create({
+    data: {
+      name: scimNameFromBody(body, email),
+      email,
+      password: "",
+      role: "STAFF",
+      isActive: scimActiveFromBody(body),
+      emailVerified: new Date(),
+      tenantId: conn.tenantId,
+    },
+    select: userSelect,
+  });
+  return scimResponse(toScimUser(user), 201, { Location: `/api/scim/v2/Users/${user.id}` });
+}

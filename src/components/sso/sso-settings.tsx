@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Loader2,
+  KeyRound,
   Pencil,
   ShieldOff,
   Trash2,
@@ -57,6 +58,9 @@ interface SsoConnection {
   enabled: boolean;
   idpCertConfigured: boolean;
   tenantSlug: string | null;
+  scimEnabled?: boolean;
+  scimTokenConfigured?: boolean;
+  scimTokenHint?: string | null;
 }
 
 type LoadState =
@@ -74,6 +78,8 @@ export function SsoSettings() {
   const [enforcingSso, setEnforcingSso] = useState(false);
   const [verifyingDomain, setVerifyingDomain] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [scimBusy, setScimBusy] = useState(false);
+  const [scimToken, setScimToken] = useState<string | null>(null);
 
   // Form state
   const [formName, setFormName] = useState("");
@@ -251,6 +257,61 @@ export function SsoSettings() {
       toast.error(t("toggleFailedToast"));
     } finally {
       setEnforcingSso(false);
+    }
+  };
+
+  const handleScimToken = async () => {
+    if (state.status !== "ready") return;
+    if (state.conn.scimTokenConfigured) {
+      const ok = await confirm({
+        title: t("scimRotateTitle"),
+        description: t("scimRotateDesc"),
+        icon: "key",
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    setScimBusy(true);
+    try {
+      const res = await fetch("/api/auth/saml/scim/token", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || t("scimFailedToast"));
+        return;
+      }
+      setScimToken(data.token);
+      toast.success(t("scimGeneratedToast"));
+      await load();
+    } catch {
+      toast.error(t("scimFailedToast"));
+    } finally {
+      setScimBusy(false);
+    }
+  };
+
+  const handleScimDisable = async () => {
+    if (state.status !== "ready") return;
+    const ok = await confirm({
+      title: t("scimDisableTitle"),
+      description: t("scimDisableDesc"),
+      icon: "key",
+      destructive: true,
+    });
+    if (!ok) return;
+    setScimBusy(true);
+    try {
+      const res = await fetch("/api/auth/saml/scim/token", { method: "DELETE" });
+      if (!res.ok) {
+        toast.error(t("scimFailedToast"));
+        return;
+      }
+      setScimToken(null);
+      toast.success(t("scimDisabledToast"));
+      await load();
+    } catch {
+      toast.error(t("scimFailedToast"));
+    } finally {
+      setScimBusy(false);
     }
   };
 
@@ -629,6 +690,89 @@ export function SsoSettings() {
                     )}
                   </div>
                   {testLoginUrl && <p className="text-xs text-gray-400">{t("testLoginHint")}</p>}
+                </CardContent>
+              </Card>
+
+              <Card data-testid="scim-settings-card">
+                <CardHeader>
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="h-5 w-5 text-primary" />
+                    <CardTitle>{t("scimTitle")}</CardTitle>
+                  </div>
+                  <CardDescription>{t("scimDesc")}</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+                      {t("scimStatus")}
+                    </p>
+                    <Badge variant={conn.scimEnabled ? "success" : "warning"}>
+                      {conn.scimEnabled ? t("scimEnabledLabel") : t("scimDisabledLabel")}
+                    </Badge>
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold text-gray-500 mb-1">{t("scimBaseUrl")}</p>
+                    <div className="flex items-center gap-2">
+                      <code className="flex-1 px-2 py-1.5 bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-xs font-mono break-all">
+                        {origin}/api/scim/v2
+                      </code>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => copyText(`${origin}/api/scim/v2`)}
+                      >
+                        <CopyIcon size={14} className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                  {conn.scimTokenConfigured && conn.scimTokenHint && (
+                    <p className="text-xs text-gray-500">
+                      {t("scimTokenHint", { hint: conn.scimTokenHint })}
+                    </p>
+                  )}
+                  {scimToken && (
+                    <div className="space-y-1.5 rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-900/20 p-3">
+                      <p className="text-xs font-medium text-amber-700 dark:text-amber-400">
+                        {t("scimTokenOnce")}
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <code className="flex-1 px-2 py-1 bg-white dark:bg-gray-900 rounded text-xs font-mono break-all">
+                          {scimToken}
+                        </code>
+                        <Button variant="ghost" size="sm" onClick={() => copyText(scimToken)}>
+                          <CopyIcon size={14} className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-gray-100 dark:border-gray-800">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={handleScimToken}
+                      disabled={scimBusy}
+                      data-testid="scim-token-action"
+                    >
+                      {scimBusy ? (
+                        <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      ) : (
+                        <KeyRound className="h-4 w-4 mr-2" />
+                      )}
+                      {conn.scimTokenConfigured ? t("scimRotate") : t("scimGenerate")}
+                    </Button>
+                    {conn.scimTokenConfigured && (
+                      <Button
+                        variant="destructive"
+                        size="sm"
+                        onClick={handleScimDisable}
+                        disabled={scimBusy}
+                        data-testid="scim-disable"
+                      >
+                        {t("scimDisable")}
+                      </Button>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-400">{t("scimHint")}</p>
                 </CardContent>
               </Card>
             </div>

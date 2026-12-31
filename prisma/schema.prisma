@@ -82,6 +82,7 @@ model Tenant {
   discounts      Discount[]
   campaigns      Campaign[]
   ssoConnection  SsoConnection?
+  scimGroups     ScimGroup[]
   securityEvents SecurityEvent[]
   activityLogs   ActivityLog[]
   auditLogs      AuditLog[]
@@ -103,10 +104,29 @@ model SsoConnection {
   emailDomains String[] @default([]) // domains for IdP discovery by email
   verifiedEmailDomains String[] @default([]) // domains that passed the DNS TXT ownership check
   enforceSso  Boolean  @default(false) // require SSO sign-in for verified domains
+  scimEnabled Boolean  @default(false) // allow SCIM directory provisioning
+  scimTokenHash String? @unique // SHA-256 of the per-tenant SCIM bearer token
+  scimTokenHint String? // masked token hint shown in the settings panel
+  scimUpdatedAt DateTime?
   enabled     Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+}
+
+/// SCIM group provisioned by an enterprise identity provider for a workspace.
+model ScimGroup {
+  id          String   @id @default(cuid())
+  tenantId    String
+  displayName String
+  externalId  String?
+  memberIds   String[] @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, displayName])
+  @@index([tenantId])
 }
 
 /// Per-device login session; powers the Active Sessions panel + revocation.
