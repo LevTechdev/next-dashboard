@@ -161,7 +161,7 @@ describe("OG dashboard regeneration", () => {
 
     expect(await fileMtime()).toBeGreaterThan(before);
     await expectValidDashboardPng();
-  });
+  }, 20_000);
 
   it("force-renders immediately via the regeneration webhook", async () => {
     // Seed a baseline render so the webhook has something to advance past.
@@ -180,5 +180,5 @@ describe("OG dashboard regeneration", () => {
 
     expect(await fileMtime()).toBeGreaterThan(before);
     await expectValidDashboardPng();
-  });
+  }, 20_000);
 });

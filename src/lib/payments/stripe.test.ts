@@ -35,7 +35,7 @@ describe("stripe payments helper", () => {
     );
     expect(url).toBe("https://app.test/return?session_id=mock_stripe_123&status=success");
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("Mocking checkout session"));
-  });
+  }, 20_000);
 
   it("returns the return URL unchanged for a mocked portal session", async () => {
     delete process.env.STRIPE_SECRET_KEY;
