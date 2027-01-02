@@ -22,8 +22,12 @@ concurrency:
 
 jobs:
   e2e-local:
-    name: Playwright E2E (local runner)
+    name: Playwright E2E (local runner) (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       # CI-only placeholders — the same values the shared job uses. The local
       # runner itself supplies DATABASE_URL/DIRECT_URL (local mirror), blanks
@@ -43,6 +47,14 @@ jobs:
         with:
           node-version: "20"
           cache: "npm"
+      - name: Cache Next.js build artifacts
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: next-local-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.ts', 'tailwind.config.ts') }}-${{ github.sha }}
+          restore-keys: |
+            next-local-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.ts', 'tailwind.config.ts') }}-
+            next-local-${{ runner.os }}-
       - run: npm ci
       - name: Provision local Postgres (db:provision:local)
         # Nothing listens on :5432 on a fresh runner, so this is where the
@@ -56,7 +68,7 @@ jobs:
         # AI_MOCK=1) is inherited by the Playwright-spawned dev server, which
         # boots on :3010. globalSetup seeds the DB and repairs the audit
         # chain at suite start.
-        run: npm run test:e2e:local
+        run: npm run test:e2e:local -- --shard=${{ matrix.shard }}/3
       - name: Verify seeded data yields non-zero dashboard stats
         # Post-suite guard: globalSetup seeds inside the test run, so this
         # runs after and catches the "empty dashboard despite seeded DB" bug
@@ -70,7 +82,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report-local
+          name: playwright-report-local-${{ matrix.shard }}
           path: playwright-report/
           retention-days: 14
       - name: Upload test results
@@ -78,6 +90,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-test-results-local
+          name: playwright-test-results-local-${{ matrix.shard }}
           path: test-results/
           retention-days: 14

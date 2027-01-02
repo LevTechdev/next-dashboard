@@ -43,7 +43,7 @@ export async function POST(req: Request) {
   }
   if (!profile) return NextResponse.json({ error: "No SAML profile" }, { status: 401 });
 
-  const { email, name } = profileToIdentity(profile);
+  const { email, name, groups, role: claimedRole } = profileToIdentity(profile);
   if (!email) {
     return NextResponse.json({ error: "SAML assertion missing email" }, { status: 400 });
   }
@@ -61,7 +61,7 @@ export async function POST(req: Request) {
       data: {
         email,
         name: name || email.split("@")[0],
-        role: "CLIENT_ENTERPRISE",
+        role: claimedRole ?? "CLIENT_ENTERPRISE",
         isActive: true,
         tenantId: conn.tenantId,
         password: await hashPassword(randomBytes(24).toString("hex")),
@@ -84,6 +84,12 @@ export async function POST(req: Request) {
       tenantId: user.tenantId,
     });
     return NextResponse.json({ error: "PASSWORD_RESET_REQUIRED" }, { status: 403 });
+  } else if (claimedRole && user.role !== claimedRole) {
+    // SAML group/role claims drive role mapping, mirroring SCIM Groups.
+    user = await prisma.user.update({
+      where: { id: user.id },
+      data: { role: claimedRole },
+    });
   }
 
   // Tier system: JIT-provisioned SSO users get the same Starter subscription
@@ -105,7 +111,7 @@ export async function POST(req: Request) {
     userId: user.id,
     type: "SAML_LOGIN",
     req,
-    metadata: { connection: conn.name },
+    metadata: { connection: conn.name, role: user.role, groups },
     tenantId: user.tenantId,
   });
 

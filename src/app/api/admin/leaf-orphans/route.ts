@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { requireAuth } from "@/lib/api-guard";
 import { normalizeRole } from "@/lib/permissions";
+import { checkAdminMfa } from "@/lib/admin-mfa";
 import { leafSyncScriptPath, runSchedulerJob, recordExternalJobRun } from "@/lib/scheduler";
 import {
   acknowledgeLeafOrphanRefs,
@@ -10,7 +11,7 @@ import {
   summarizeLeafOrphans,
 } from "@/lib/leaf-orphans-admin";
 import {
-  readLeafOrphansDigestHistory,
+  readLeafOrphansDigestHistoryPage,
   resendLeafOrphansDigest,
   sendTestLeafOrphansDigest,
 } from "@/lib/leaf-orphans-digest";
@@ -60,10 +61,24 @@ export async function GET(req: Request) {
   }
 
   const summary = await summarizeLeafOrphans(await readRawLeafOrphanReport());
+  const url = new URL(req.url);
+  const page = Math.max(1, Math.floor(Number(url.searchParams.get("historyPage") ?? "1") || 1));
+  const limit = Math.min(
+    25,
+    Math.max(1, Math.floor(Number(url.searchParams.get("historyLimit") ?? "5") || 5)),
+  );
+  const offset = (page - 1) * limit;
+  const history = await readLeafOrphansDigestHistoryPage({ limit, offset });
   return NextResponse.json({
     ...summary,
     checkedAt: new Date().toISOString(),
-    digestHistory: await readLeafOrphansDigestHistory(),
+    digestHistory: history.entries,
+    digestHistoryPage: {
+      page,
+      limit,
+      total: history.total,
+      hasMore: offset + history.entries.length < history.total,
+    },
   });
 }
 
@@ -100,6 +115,8 @@ export async function POST(req: Request) {
   if (normalizeRole(user?.role) !== "ADMIN") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
+  const mfaResponse = await checkAdminMfa(session);
+  if (mfaResponse) return mfaResponse;
 
   const body = (await req.json().catch(() => ({}))) as {
     action?: string;

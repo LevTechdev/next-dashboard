@@ -66,8 +66,12 @@ on:
 
 jobs:
   e2e:
-    name: Playwright E2E
+    name: Playwright E2E (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     services:
       postgres:
         image: postgres:16
@@ -90,6 +94,14 @@ jobs:
         with:
           node-version: ${{ inputs.node-version }}
           cache: "npm"
+      - name: Cache Next.js build artifacts
+        uses: actions/cache@v4
+        with:
+          path: .next/cache
+          key: next-e2e-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.ts', 'tailwind.config.ts') }}-${{ github.sha }}
+          restore-keys: |
+            next-e2e-${{ runner.os }}-${{ hashFiles('package-lock.json', 'next.config.ts', 'tailwind.config.ts') }}-
+            next-e2e-${{ runner.os }}-
       - run: npm ci
       - name: Verify E2E suite stays at 255 tests
         # Pins the suite size so adding/removing a spec (or a test inside one)
@@ -141,11 +153,11 @@ jobs:
         run: |
           if [ "${{ inputs.run-quarantined }}" = "true" ]; then
             echo "::notice::Quarantine sweep — running the FULL suite, exemptions included (issue #7)."
-            npm run test:e2e
+            npm run test:e2e -- --shard=${{ matrix.shard }}/3
           else
             EXCLUDE=$(node scripts/e2e-quarantine.mjs grep)
             echo "::notice::Excluding the issue #7 quarantine from this run: $EXCLUDE"
-            npx playwright test --grep-invert "$EXCLUDE"
+            npx playwright test --grep-invert "$EXCLUDE" --shard=${{ matrix.shard }}/3
           fi
         env:
           JWT_SECRET: ${{ inputs.jwt-secret }}
@@ -184,7 +196,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report${{ inputs.artifact-suffix }}
+          name: playwright-report${{ inputs.artifact-suffix }}-shard${{ matrix.shard }}
           path: playwright-report/
           retention-days: 14
       - name: Upload test results
@@ -192,6 +204,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-test-results${{ inputs.artifact-suffix }}
+          name: playwright-test-results${{ inputs.artifact-suffix }}-shard${{ matrix.shard }}
           path: test-results/
           retention-days: 14

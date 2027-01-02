@@ -54,6 +54,7 @@ interface SsoConnection {
   emailDomains: string[];
   verifiedEmailDomains: string[];
   enforceSso: boolean;
+  sloUrl?: string | null;
   verifications: SsoDomainVerification[];
   enabled: boolean;
   idpCertConfigured: boolean;
@@ -84,6 +85,7 @@ export function SsoSettings() {
   // Form state
   const [formName, setFormName] = useState("");
   const [formEntryPoint, setFormEntryPoint] = useState("");
+  const [formSloUrl, setFormSloUrl] = useState("");
   const [formCert, setFormCert] = useState("");
   const [formSpIssuer, setFormSpIssuer] = useState("");
   const [formEmailDomains, setFormEmailDomains] = useState("");
@@ -117,6 +119,7 @@ export function SsoSettings() {
   const resetForm = () => {
     setFormName("");
     setFormEntryPoint("");
+    setFormSloUrl("");
     setFormCert("");
     setFormSpIssuer("");
     setFormEmailDomains("");
@@ -131,6 +134,7 @@ export function SsoSettings() {
     if (state.status !== "ready") return;
     setFormName(state.conn.name);
     setFormEntryPoint(state.conn.entryPoint);
+    setFormSloUrl(state.conn.sloUrl ?? "");
     setFormCert("");
     setFormSpIssuer(state.conn.spIssuer);
     setFormEmailDomains((state.conn.emailDomains ?? []).join(", "));
@@ -165,6 +169,7 @@ export function SsoSettings() {
         body: JSON.stringify({
           name: formName.trim(),
           entryPoint: formEntryPoint.trim(),
+          sloUrl: formSloUrl.trim() || null,
           idpCert: formCert.trim(),
           spIssuer: formSpIssuer.trim() || undefined,
           emailDomains,
@@ -810,6 +815,16 @@ export function SsoSettings() {
                 onChange={(e) => setFormEntryPoint(e.target.value)}
               />
               <p className="text-xs text-gray-400 mt-1">{t("entryPointHint")}</p>
+            </div>
+            <div>
+              <label className="text-sm font-medium mb-1.5 block">{t("sloUrlLabel")}</label>
+              <Input
+                type="url"
+                placeholder={t("sloUrlPlaceholder")}
+                value={formSloUrl}
+                onChange={(e) => setFormSloUrl(e.target.value)}
+              />
+              <p className="text-xs text-gray-400 mt-1">{t("sloUrlHelp")}</p>
             </div>
             <div>
               <label className="text-sm font-medium mb-1.5 block">{t("certLabel")}</label>

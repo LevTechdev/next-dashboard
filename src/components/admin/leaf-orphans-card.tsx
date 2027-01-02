@@ -54,6 +54,7 @@ interface LeafOrphans {
   tables: Record<string, OrphanEntry>;
   checkedAt: string;
   digestHistory?: DigestHistoryEntry[];
+  digestHistoryPage?: { page: number; limit: number; total: number; hasMore: boolean };
 }
 
 /** One table's line: "Table: N rows cannot sync" + up to its 6 samples. */
@@ -82,11 +83,16 @@ export function LeafOrphansCard() {
   const [retiring, setRetiring] = useState(false);
   const [confirmingAck, setConfirmingAck] = useState(false);
   const [acking, setAcking] = useState(false);
+  const [historyPage, setHistoryPage] = useState(1);
 
   const fetchReport = useCallback(async () => {
     try {
       setError(null);
-      const res = await fetch("/api/admin/leaf-orphans");
+      const url =
+        historyPage === 1
+          ? "/api/admin/leaf-orphans"
+          : `/api/admin/leaf-orphans?historyPage=${historyPage}`;
+      const res = await fetch(url);
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || t("leafOrphansLoadFailedStatus", { status: res.status }));
@@ -95,7 +101,7 @@ export function LeafOrphansCard() {
     } catch (e) {
       setError(e instanceof Error ? e.message : t("leafOrphansLoadFailed"));
     }
-  }, [t]);
+  }, [t, historyPage]);
 
   const ackAll = useCallback(async () => {
     setAcking(true);
@@ -445,6 +451,38 @@ export function LeafOrphansCard() {
                 ))}
               </ul>
             )}
+            {report.digestHistoryPage &&
+              (report.digestHistoryPage.page > 1 || report.digestHistoryPage.hasMore) && (
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={report.digestHistoryPage.page <= 1}
+                    onClick={() => setHistoryPage((page) => Math.max(1, page - 1))}
+                    data-testid="leaf-orphans-digest-history-prev"
+                  >
+                    {t("leafOrphansDigestHistoryPrev")}
+                  </Button>
+                  <span className="text-[11px] text-muted-foreground">
+                    {t("leafOrphansDigestHistoryPage", {
+                      page: report.digestHistoryPage.page,
+                      total: Math.max(
+                        1,
+                        Math.ceil(report.digestHistoryPage.total / report.digestHistoryPage.limit),
+                      ),
+                    })}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!report.digestHistoryPage.hasMore}
+                    onClick={() => setHistoryPage((page) => page + 1)}
+                    data-testid="leaf-orphans-digest-history-next"
+                  >
+                    {t("leafOrphansDigestHistoryNext")}
+                  </Button>
+                </div>
+              )}
           </div>
         )}
       </CardContent>

@@ -47,6 +47,26 @@ const domainConflictResponse = () =>
     { status: 409 },
   );
 
+function normalizeSloUrl(raw: unknown): { ok: true; value: string | null } | { ok: false } {
+  if (raw === null || raw === undefined) return { ok: true, value: null };
+  if (typeof raw !== "string") return { ok: false };
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: null };
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return { ok: false };
+    return { ok: true, value: trimmed };
+  } catch {
+    return { ok: false };
+  }
+}
+
+const invalidSloUrlResponse = () =>
+  NextResponse.json(
+    { error: "sloUrl must be a valid http(s) URL", code: "INVALID_SLO_URL" },
+    { status: 400 },
+  );
+
 /** GET: the caller tenant's SSO connection (IdP cert redacted). ADMIN/AUDITOR. */
 export async function GET(req: Request) {
   const { session, response } = await requirePermission("read", "settings", req);
@@ -80,6 +100,7 @@ export async function GET(req: Request) {
     emailDomains,
     verifiedEmailDomains,
     enforceSso: Boolean(conn.enforceSso),
+    sloUrl: conn.sloUrl ?? null,
     verifications,
     enabled: conn.enabled,
     scimEnabled: Boolean(conn.scimEnabled),
@@ -134,6 +155,10 @@ export async function POST(req: Request) {
   const previousVerified = existing?.verifiedEmailDomains ?? [];
   const verifiedEmailDomains = emailDomains.filter((domain) => previousVerified.includes(domain));
 
+  const parsedSlo = normalizeSloUrl(body.sloUrl);
+  if (!parsedSlo.ok) return invalidSloUrlResponse();
+  const sloUrl = body.sloUrl !== undefined ? parsedSlo.value : (existing?.sloUrl ?? null);
+
   const data = {
     name: String(name),
     entryPoint: String(entryPoint),
@@ -143,6 +168,7 @@ export async function POST(req: Request) {
     verifiedEmailDomains,
     enforceSso:
       typeof body.enforceSso === "boolean" ? body.enforceSso : (existing?.enforceSso ?? false),
+    sloUrl,
     enabled: body.enabled ?? true,
   };
 
@@ -158,6 +184,7 @@ export async function POST(req: Request) {
     emailDomains: conn.emailDomains ?? emailDomains,
     verifiedEmailDomains: conn.verifiedEmailDomains ?? verifiedEmailDomains,
     enforceSso: conn.enforceSso ?? data.enforceSso,
+    sloUrl: conn.sloUrl ?? sloUrl,
   });
 }
 
@@ -181,6 +208,7 @@ export async function PATCH(req: Request) {
     emailDomains?: string[];
     verifiedEmailDomains?: string[];
     enforceSso?: boolean;
+    sloUrl?: string | null;
     enabled?: boolean;
   } = {};
   if (typeof body.name === "string" && body.name.trim()) data.name = body.name.trim();
@@ -197,6 +225,11 @@ export async function PATCH(req: Request) {
     data.verifiedEmailDomains = domains.filter((domain) => existingVerified.includes(domain));
   }
   if (typeof body.enforceSso === "boolean") data.enforceSso = body.enforceSso;
+  if (body.sloUrl !== undefined) {
+    const parsedSlo = normalizeSloUrl(body.sloUrl);
+    if (!parsedSlo.ok) return invalidSloUrlResponse();
+    data.sloUrl = parsedSlo.value;
+  }
   if (typeof body.enabled === "boolean") data.enabled = body.enabled;
 
   if (Object.keys(data).length === 0) {
@@ -212,6 +245,7 @@ export async function PATCH(req: Request) {
     verifiedEmailDomains:
       conn.verifiedEmailDomains ?? data.verifiedEmailDomains ?? existing.verifiedEmailDomains ?? [],
     enforceSso: conn.enforceSso ?? data.enforceSso ?? existing.enforceSso ?? false,
+    sloUrl: conn.sloUrl ?? data.sloUrl ?? existing.sloUrl ?? null,
   });
 }
 

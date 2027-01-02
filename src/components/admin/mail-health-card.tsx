@@ -49,13 +49,29 @@ interface FailedRow {
   maxAttempts: number;
   lastError: string | null;
   transport: string | null;
+  attachmentFilename?: string | null;
   at: string;
+}
+
+interface InvoiceEmailRow {
+  id: string;
+  to: string;
+  status: string;
+  attempts: number;
+  maxAttempts: number;
+  lastError: string | null;
+  transport: string | null;
+  attachmentFilename: string | null;
+  hasAttachment: boolean;
+  at: string;
+  sentAt: string | null;
 }
 
 interface MailHealth {
   config: MailConfig;
   outbox: OutboxHealth;
   recentFailed: FailedRow[];
+  recentInvoiceEmails?: InvoiceEmailRow[];
   checkedAt: string;
 }
 
@@ -67,6 +83,7 @@ export function MailHealthCard() {
   const [error, setError] = useState<string | null>(null);
   const [resending, setResending] = useState(false);
   const [resendResult, setResendResult] = useState<string | null>(null);
+  const [resendingInvoiceId, setResendingInvoiceId] = useState<string | null>(null);
 
   const fetchHealth = useCallback(async () => {
     try {
@@ -117,6 +134,28 @@ export function MailHealthCard() {
       toast.error(tcommon("error"));
     } finally {
       setResending(false);
+    }
+  };
+
+  const resendInvoiceEmail = async (outboxId: string) => {
+    setResendingInvoiceId(outboxId);
+    try {
+      const res = await fetch("/api/admin/mail-health", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ outboxId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || t("mailHealthInvoiceRequeueFailed"));
+        return;
+      }
+      toast.success(t("mailHealthInvoiceRequeued", { to: data.to ?? "" }));
+      await fetchHealth();
+    } catch {
+      toast.error(t("mailHealthInvoiceRequeueFailed"));
+    } finally {
+      setResendingInvoiceId(null);
     }
   };
 
@@ -247,10 +286,75 @@ export function MailHealthCard() {
                 <p className="text-xs text-red-700 dark:text-red-400 mt-1 font-mono break-all">
                   {r.lastError || "—"}
                 </p>
+                {r.attachmentFilename && (
+                  <p className="text-xs text-zinc-500 mt-1" data-testid="mail-failed-attachment">
+                    {t("mailHealthAttachment")}: {r.attachmentFilename}
+                  </p>
+                )}
                 <p className="text-xs text-zinc-500 mt-1">
                   {t("mailHealthAttempts", { attempts: r.attempts, max: r.maxAttempts })} ·{" "}
                   {r.transport ?? "—"}
                 </p>
+              </div>
+            ))
+          )}
+        </div>
+
+        {/* Invoice email delivery status + resend */}
+        <div className="space-y-2" data-testid="mail-invoice-history">
+          <span className="text-sm font-medium">{t("mailHealthRecentInvoices")}</span>
+          {!health || (health.recentInvoiceEmails ?? []).length === 0 ? (
+            <p className="text-sm text-zinc-500">{t("mailHealthNoInvoices")}</p>
+          ) : (
+            (health.recentInvoiceEmails ?? []).map((row) => (
+              <div
+                key={row.id}
+                className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-3"
+                data-testid="mail-invoice-row"
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="text-sm font-medium font-mono">{row.to}</span>
+                  <Badge
+                    variant={
+                      row.status === "SENT"
+                        ? "success"
+                        : row.status === "FAILED"
+                          ? "danger"
+                          : "warning"
+                    }
+                  >
+                    {row.status}
+                  </Badge>
+                </div>
+                <p className="text-xs text-zinc-500 mt-1" data-testid="mail-invoice-attachment">
+                  {row.attachmentFilename
+                    ? `${t("mailHealthAttachment")}: ${row.attachmentFilename}`
+                    : t("mailHealthNoAttachment")}
+                </p>
+                {row.lastError && (
+                  <p className="text-xs text-zinc-500 mt-1 font-mono break-all">{row.lastError}</p>
+                )}
+                <div className="flex items-center justify-between gap-2 mt-2 flex-wrap">
+                  <p className="text-xs text-zinc-500">
+                    {t("mailHealthAttempts", { attempts: row.attempts, max: row.maxAttempts })} ·{" "}
+                    {row.transport ?? "—"} · {new Date(row.at).toLocaleString()}
+                  </p>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void resendInvoiceEmail(row.id)}
+                    disabled={resendingInvoiceId === row.id}
+                    className="gap-1.5 h-8 text-xs"
+                    data-testid={`mail-invoice-resend-${row.id}`}
+                  >
+                    {resendingInvoiceId === row.id ? (
+                      <Loader2Icon size={12} className="animate-spin" />
+                    ) : (
+                      <SendIcon size={12} />
+                    )}
+                    {t("mailHealthResendInvoice")}
+                  </Button>
+                </div>
               </div>
             ))
           )}

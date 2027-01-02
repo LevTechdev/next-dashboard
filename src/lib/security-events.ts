@@ -54,6 +54,15 @@ export type SecurityEventType =
   | "SSO_CONNECTION_DELETED"
   | "SSO_DOMAIN_VERIFIED"
   | "SSO_REQUIRED"
+  | "SCIM_TOKEN_ROTATED"
+  | "SCIM_TOKEN_REVOKED"
+  | "SCIM_USER_PROVISIONED"
+  | "SCIM_USER_UPDATED"
+  | "SCIM_USER_DEPROVISIONED"
+  | "SCIM_GROUP_PROVISIONED"
+  | "SCIM_GROUP_UPDATED"
+  | "SCIM_GROUP_DELETED"
+  | "SAML_LOGOUT"
   /** Rate-limit rejections from src/lib/rate-limit.ts (per-IP sliding window). */
   | "RATE_LIMITED";
 

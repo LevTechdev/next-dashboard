@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { requirePermission } from "@/lib/api-guard";
 import { getTenantId } from "@/lib/tenancy";
 import { issueScimToken } from "@/lib/scim";
+import { logSecurityEvent } from "@/lib/security-events";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +39,13 @@ export async function POST(req: Request) {
       scimUpdatedAt: new Date(),
     },
     select: { scimUpdatedAt: true },
+  });
+  await logSecurityEvent({
+    userId: session!.user.id,
+    type: "SCIM_TOKEN_ROTATED",
+    req,
+    metadata: { hint: issued.hint, rotated: Boolean(existing.scimTokenHash) },
+    tenantId,
   });
   return NextResponse.json(
     {
@@ -75,6 +83,13 @@ export async function DELETE(req: Request) {
       scimUpdatedAt: new Date(),
     },
     select: { scimUpdatedAt: true },
+  });
+  await logSecurityEvent({
+    userId: session!.user.id,
+    type: "SCIM_TOKEN_REVOKED",
+    req,
+    metadata: { hint: existing.scimTokenHint ?? null },
+    tenantId,
   });
   return NextResponse.json({
     scimEnabled: false,

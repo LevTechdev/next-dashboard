@@ -399,8 +399,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    let ssoLogoutUrl: string | undefined;
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      const res = await fetch("/api/auth/logout", { method: "POST" });
+      if (res.ok) {
+        const data = (await res.json().catch(() => null)) as { ssoLogoutUrl?: string } | null;
+        ssoLogoutUrl = data?.ssoLogoutUrl;
+      }
     } catch {
       // Ignore errors
     }
@@ -413,6 +418,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setUser(null);
     setTierFeatures(null);
+    if (ssoLogoutUrl) {
+      window.location.assign(ssoLogoutUrl);
+      return;
+    }
     router.push("/en/login");
     router.refresh();
   }, [router]);

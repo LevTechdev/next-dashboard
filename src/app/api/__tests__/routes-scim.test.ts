@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
-const { mockPrisma, mockRequirePermission } = vi.hoisted(() => ({
+const { mockPrisma, mockRequirePermission, mockLogSecurityEvent } = vi.hoisted(() => ({
   mockPrisma: {
     ssoConnection: { findFirst: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
     user: {
@@ -24,10 +24,12 @@ const { mockPrisma, mockRequirePermission } = vi.hoisted(() => ({
     tenant: { findFirst: vi.fn() },
   },
   mockRequirePermission: vi.fn(),
+  mockLogSecurityEvent: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({ prisma: mockPrisma }));
 vi.mock("@/lib/api-guard", () => ({ requirePermission: mockRequirePermission }));
+vi.mock("@/lib/security-events", () => ({ logSecurityEvent: mockLogSecurityEvent }));
 vi.mock("@/lib/tenancy", () => ({
   getTenantId: (session: { user?: { tenantId?: string | null } }) =>
     session?.user?.tenantId ?? null,
@@ -78,6 +80,8 @@ beforeEach(() => {
   mockPrisma.refreshToken.updateMany.mockResolvedValue({ count: 1 });
   mockPrisma.user.count.mockResolvedValue(0);
   mockPrisma.user.findMany.mockResolvedValue([]);
+  mockPrisma.user.findFirst.mockResolvedValue(null);
+  mockPrisma.user.update.mockResolvedValue({});
   mockPrisma.scimGroup.count.mockResolvedValue(0);
   mockPrisma.scimGroup.findMany.mockResolvedValue([]);
 });
@@ -149,6 +153,38 @@ describe("SCIM Users", () => {
     });
   });
 
+  it("supports stricter externalId/id/prefix filters", async () => {
+    mockPrisma.user.count.mockResolvedValue(1);
+    mockPrisma.user.findMany.mockResolvedValue([{ ...ruff, scimExternalId: "ext-9" }]);
+    const byExternal = await usersRoute.GET(
+      req("/api/scim/v2/Users?filter=externalId%20sw%20%22ext%22", { headers: AUTH }),
+    );
+    expect(byExternal.status).toBe(200);
+    expect(mockPrisma.user.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        where: {
+          tenantId: "tenant-1",
+          scimExternalId: { startsWith: "ext", mode: "insensitive" },
+        },
+      }),
+    );
+    expect((await byExternal.json()).Resources[0].externalId).toBe("ext-9");
+
+    const byId = await usersRoute.GET(
+      req("/api/scim/v2/Users?filter=id%20eq%20%22u-1%22", { headers: AUTH }),
+    );
+    expect(byId.status).toBe(200);
+    expect(mockPrisma.user.findMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ where: { tenantId: "tenant-1", id: "u-1" } }),
+    );
+
+    const unsupported = await usersRoute.GET(
+      req("/api/scim/v2/Users?filter=unknown%20eq%20%22x%22", { headers: AUTH }),
+    );
+    expect(unsupported.status).toBe(400);
+    expect((await unsupported.json()).scimType).toBe("invalidFilter");
+  });
+
   it("creates a workspace user from SCIM", async () => {
     mockPrisma.user.findUnique.mockResolvedValue(null);
     mockPrisma.user.create.mockResolvedValue({
@@ -163,6 +199,7 @@ describe("SCIM Users", () => {
         headers: AUTH,
         body: {
           userName: "Bob@Acme.Test",
+          externalId: "ext-bob",
           name: { givenName: "Bob", familyName: "Smith" },
           active: true,
         },
@@ -178,8 +215,12 @@ describe("SCIM Users", () => {
           tenantId: "tenant-1",
           role: "STAFF",
           isActive: true,
+          scimExternalId: "ext-bob",
         }),
       }),
+    );
+    expect(mockLogSecurityEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "SCIM_USER_PROVISIONED", tenantId: "tenant-1" }),
     );
   });
 
@@ -225,6 +266,35 @@ describe("SCIM Users", () => {
       }),
     );
     expect(mockPrisma.refreshToken.updateMany).toHaveBeenCalled();
+  });
+
+  it("supports externalId and work-email PATCH paths", async () => {
+    mockPrisma.user.findFirst.mockResolvedValueOnce(ruff).mockResolvedValueOnce(null);
+    mockPrisma.user.update.mockResolvedValue({
+      ...ruff,
+      email: "new@acme.test",
+      scimExternalId: "ext-updated",
+    });
+    const res = await userByIdRoute.PATCH(
+      req("/api/scim/v2/Users/u-1", {
+        method: "PATCH",
+        headers: AUTH,
+        body: {
+          Operations: [
+            { op: "replace", path: "externalId", value: "ext-updated" },
+            { op: "replace", path: 'emails[type eq "work"].value', value: "new@acme.test" },
+          ],
+        },
+      }),
+      { params: Promise.resolve({ id: "u-1" }) },
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.userName).toBe("new@acme.test");
+    expect(body.externalId).toBe("ext-updated");
+    expect(mockLogSecurityEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "SCIM_USER_UPDATED", userId: "u-1" }),
+    );
   });
 
   it("soft-deletes a user and removes group memberships on DELETE", async () => {
@@ -318,6 +388,36 @@ describe("SCIM Groups", () => {
     expect(invalid.status).toBe(400);
   });
 
+  it("maps role-named groups to member roles and logs group events", async () => {
+    mockPrisma.user.count.mockResolvedValue(1);
+    mockPrisma.scimGroup.findFirst.mockResolvedValue(null);
+    mockPrisma.scimGroup.create.mockResolvedValue({
+      ...group,
+      id: "g-admin",
+      displayName: "ADMIN",
+      memberIds: ["u-1"],
+    });
+    mockPrisma.scimGroup.findMany.mockResolvedValue([{ displayName: "ADMIN", memberIds: ["u-1"] }]);
+    mockPrisma.user.findMany.mockResolvedValue([
+      { id: "u-1", name: "Ruff User", email: "ruff@acme.test" },
+    ]);
+    const res = await groupsRoute.POST(
+      req("/api/scim/v2/Groups", {
+        method: "POST",
+        headers: AUTH,
+        body: { displayName: "ADMIN", members: [{ value: "u-1" }] },
+      }),
+    );
+    expect(res.status).toBe(201);
+    expect(mockPrisma.user.update).toHaveBeenCalledWith({
+      where: { id: "u-1" },
+      data: { role: "ADMIN" },
+    });
+    expect(mockLogSecurityEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "SCIM_GROUP_PROVISIONED", tenantId: "tenant-1" }),
+    );
+  });
+
   it("patches group membership and deletes groups", async () => {
     mockPrisma.scimGroup.findFirst.mockResolvedValue(group);
     mockPrisma.scimGroup.update.mockResolvedValue({ ...group, memberIds: ["u-2"] });
@@ -373,6 +473,9 @@ describe("SCIM token management", () => {
     expect(update.scimTokenHash).toBe(scim.hashScimToken(body.token));
     expect(update.scimTokenHash).not.toBe(body.token);
     expect(update.scimTokenHint).toBeTruthy();
+    expect(mockLogSecurityEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "SCIM_TOKEN_ROTATED", userId: "admin-1" }),
+    );
   });
 
   it("disables SCIM and clears the hash on DELETE", async () => {
@@ -388,6 +491,9 @@ describe("SCIM token management", () => {
           scimTokenHint: null,
         }),
       }),
+    );
+    expect(mockLogSecurityEvent).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "SCIM_TOKEN_REVOKED", userId: "admin-1" }),
     );
   });
 });

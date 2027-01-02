@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { logSecurityEvent } from "@/lib/security-events";
 import {
   applyGroupPatchOps,
   authenticateScim,
+  maybeSyncScimRolesForGroup,
   parseMemberIds,
   scimError,
   scimResponse,
@@ -87,6 +89,18 @@ export async function PUT(req: Request, { params }: RouteContext) {
     },
     select: groupSelect,
   });
+  await maybeSyncScimRolesForGroup(
+    conn.tenantId,
+    [existing.displayName, displayName],
+    [...new Set([...existing.memberIds, ...memberIds])],
+  );
+  await logSecurityEvent({
+    userId: null,
+    type: "SCIM_GROUP_UPDATED",
+    req,
+    metadata: { via: "scim", connectionId: conn.id, groupId: id, displayName, replaced: true },
+    tenantId: conn.tenantId,
+  });
   return scimResponse(toScimGroup(group, await usersByIdFor(conn.tenantId, group.memberIds)));
 }
 
@@ -123,6 +137,23 @@ export async function PATCH(req: Request, { params }: RouteContext) {
     data: parsed.data,
     select: groupSelect,
   });
+  await maybeSyncScimRolesForGroup(
+    conn.tenantId,
+    [existing.displayName, parsed.data.displayName],
+    [...new Set([...existing.memberIds, ...parsed.data.memberIds])],
+  );
+  await logSecurityEvent({
+    userId: null,
+    type: "SCIM_GROUP_UPDATED",
+    req,
+    metadata: {
+      via: "scim",
+      connectionId: conn.id,
+      groupId: id,
+      displayName: parsed.data.displayName,
+    },
+    tenantId: conn.tenantId,
+  });
   return scimResponse(toScimGroup(group, await usersByIdFor(conn.tenantId, group.memberIds)));
 }
 
@@ -133,9 +164,22 @@ export async function DELETE(req: Request, { params }: RouteContext) {
   const { id } = await params;
   const existing = await prisma.scimGroup.findFirst({
     where: { id, tenantId: conn.tenantId },
-    select: { id: true },
+    select: { id: true, displayName: true, memberIds: true },
   });
   if (!existing) return scimError(404, "Group not found");
   await prisma.scimGroup.delete({ where: { id } });
+  await maybeSyncScimRolesForGroup(conn.tenantId, [existing.displayName], existing.memberIds);
+  await logSecurityEvent({
+    userId: null,
+    type: "SCIM_GROUP_DELETED",
+    req,
+    metadata: {
+      via: "scim",
+      connectionId: conn.id,
+      groupId: id,
+      displayName: existing.displayName,
+    },
+    tenantId: conn.tenantId,
+  });
   return new NextResponse(null, { status: 204 });
 }

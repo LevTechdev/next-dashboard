@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type Stripe from "stripe";
 import { prisma } from "@/lib/db";
 import { buildInvoiceSnapshot } from "@/lib/invoice-snapshot";
+import { queueBillingInvoiceEmail } from "@/lib/invoice-email-delivery";
 import { getStripe, stripeConfigured } from "@/lib/stripe";
 import { resolveUserTenantId } from "@/lib/tenancy";
 
@@ -121,7 +122,7 @@ export async function POST(req: Request) {
         // payment_status="unpaid" means the customer still has a payment
         // obligation (e.g. async methods) — record WHICH gateway to settle so
         // the invoice PDF shows the real method instead of a default.
-        await prisma.invoice.create({
+        const createdInvoice = await prisma.invoice.create({
           data: {
             invoiceNumber: `INV-${Date.now()}`,
             planId: plan.id,
@@ -145,6 +146,9 @@ export async function POST(req: Request) {
             }),
           },
         });
+        if (paid && createdInvoice?.id) {
+          await queueBillingInvoiceEmail(createdInvoice.id, { source: "stripe_checkout" });
+        }
       }
 
       await prisma.auditLog.create({

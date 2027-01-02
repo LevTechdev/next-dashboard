@@ -36,7 +36,7 @@ vi.mock("@/lib/email", () => ({
 vi.mock("@/lib/leaf-orphans-digest", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   sendTestLeafOrphansDigest: (...args: unknown[]) => mockSendTestDigest(...args),
-  readLeafOrphansDigestHistory: (...args: unknown[]) => mockReadDigestHistory(...args),
+  readLeafOrphansDigestHistoryPage: (...args: unknown[]) => mockReadDigestHistory(...args),
   resendLeafOrphansDigest: (...args: unknown[]) => mockResendDigest(...args),
 }));
 vi.mock("@/lib/scheduler", () => ({
@@ -79,7 +79,7 @@ const req = () => new Request("http://localhost/api/admin/leaf-orphans");
 describe("GET /api/admin/leaf-orphans", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockReadDigestHistory.mockResolvedValue([]);
+    mockReadDigestHistory.mockResolvedValue({ entries: [], total: 0 });
   });
 
   it("refuses non-admin users", async () => {
@@ -100,7 +100,8 @@ describe("GET /api/admin/leaf-orphans", () => {
     expect(body.total).toBe(0);
     expect(body.tables).toEqual({});
     expect(body.digestHistory).toEqual([]);
-    expect(mockReadDigestHistory).toHaveBeenCalledTimes(1);
+    expect(body.digestHistoryPage).toEqual({ page: 1, limit: 5, total: 0, hasMore: false });
+    expect(mockReadDigestHistory).toHaveBeenCalledWith({ limit: 5, offset: 0 });
   });
 
   it("reports bad while the report still names unacknowledged rows", async () => {

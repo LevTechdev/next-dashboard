@@ -1,7 +1,9 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { logSecurityEvent } from "@/lib/security-events";
 import {
   authenticateScim,
+  maybeSyncScimRolesForGroup,
   parseMemberIds,
   parseScimFilter,
   parseScimPagination,
@@ -46,17 +48,25 @@ export async function GET(req: Request) {
   if (rawFilter) {
     const filter = parseScimFilter(rawFilter);
     if (!filter) return scimError(400, "Malformed filter expression", "invalidFilter");
-    if (
+    const value = filter.value;
+    const textFilter = {
+      [filter.operator === "sw" ? "startsWith" : "contains"]: value,
+      mode: "insensitive" as const,
+    };
+    if (filter.attribute === "id" && filter.operator === "eq") {
+      where = { ...where, id: value };
+    } else if (
       filter.attribute === "displayName" &&
-      (filter.operator === "eq" || filter.operator === "co")
+      (filter.operator === "eq" || filter.operator === "co" || filter.operator === "sw")
     ) {
-      where = {
-        ...where,
-        displayName:
-          filter.operator === "eq" ? filter.value : { contains: filter.value, mode: "insensitive" },
-      };
-    } else if (filter.attribute === "externalId" && filter.operator === "eq") {
-      where = { ...where, externalId: filter.value };
+      where = { ...where, displayName: filter.operator === "eq" ? value : textFilter };
+    } else if (
+      filter.attribute === "externalId" &&
+      (filter.operator === "eq" || filter.operator === "co" || filter.operator === "sw")
+    ) {
+      where = { ...where, externalId: filter.operator === "eq" ? value : textFilter };
+    } else if (filter.attribute === "members.value" && filter.operator === "eq") {
+      where = { ...where, memberIds: { has: value } };
     } else {
       return scimError(400, `Unsupported filter: ${rawFilter}`, "invalidFilter");
     }
@@ -110,6 +120,14 @@ export async function POST(req: Request) {
   const group = await prisma.scimGroup.create({
     data: { tenantId: conn.tenantId, displayName, externalId, memberIds },
     select: groupSelect,
+  });
+  await maybeSyncScimRolesForGroup(conn.tenantId, [displayName], memberIds);
+  await logSecurityEvent({
+    userId: null,
+    type: "SCIM_GROUP_PROVISIONED",
+    req,
+    metadata: { via: "scim", connectionId: conn.id, groupId: group.id, displayName },
+    tenantId: conn.tenantId,
   });
   const usersById = await usersByIdFor(conn.tenantId, [group]);
   return scimResponse(toScimGroup(group, usersById), 201, {

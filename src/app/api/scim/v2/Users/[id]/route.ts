@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { logSecurityEvent } from "@/lib/security-events";
 import {
   applyUserPatchOps,
   authenticateScim,
@@ -9,6 +10,7 @@ import {
   scimActiveFromBody,
   scimEmailFromBody,
   scimError,
+  scimExternalIdFromBody,
   scimNameFromBody,
   scimResponse,
   scimUnauthorized,
@@ -22,6 +24,7 @@ const userSelect = {
   name: true,
   email: true,
   isActive: true,
+  scimExternalId: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.UserSelect;
@@ -50,7 +53,7 @@ export async function PUT(req: Request, { params }: RouteContext) {
   const { id } = await params;
   const existing = await prisma.user.findFirst({
     where: { id, tenantId: conn.tenantId },
-    select: { id: true, email: true, isActive: true },
+    select: { id: true, email: true, isActive: true, scimExternalId: true },
   });
   if (!existing) return scimError(404, "User not found");
 
@@ -64,13 +67,35 @@ export async function PUT(req: Request, { params }: RouteContext) {
     });
     if (collision) return scimError(409, "A user with this userName already exists", "uniqueness");
   }
+  const externalId = scimExternalIdFromBody(body);
+  if (externalId && externalId !== existing.scimExternalId) {
+    const conflict = await prisma.user.findFirst({
+      where: { tenantId: conn.tenantId, scimExternalId: externalId, id: { not: id } },
+      select: { id: true },
+    });
+    if (conflict) {
+      return scimError(409, "A user with this externalId already exists", "uniqueness");
+    }
+  }
   const active = scimActiveFromBody(body);
   const user = await prisma.user.update({
     where: { id },
-    data: { name: scimNameFromBody(body, email), email, isActive: active },
+    data: {
+      name: scimNameFromBody(body, email),
+      email,
+      isActive: active,
+      scimExternalId: externalId,
+    },
     select: userSelect,
   });
   if (!active && existing.isActive) await revokeScimSessions(id);
+  await logSecurityEvent({
+    userId: id,
+    type: "SCIM_USER_UPDATED",
+    req,
+    metadata: { via: "scim", connectionId: conn.id, active, replaced: true },
+    tenantId: conn.tenantId,
+  });
   return scimResponse(toScimUser(user));
 }
 
@@ -81,7 +106,7 @@ export async function PATCH(req: Request, { params }: RouteContext) {
   const { id } = await params;
   const existing = await prisma.user.findFirst({
     where: { id, tenantId: conn.tenantId },
-    select: { id: true, name: true, email: true, isActive: true },
+    select: { id: true, name: true, email: true, isActive: true, scimExternalId: true },
   });
   if (!existing) return scimError(404, "User not found");
 
@@ -97,16 +122,37 @@ export async function PATCH(req: Request, { params }: RouteContext) {
     });
     if (collision) return scimError(409, "A user with this userName already exists", "uniqueness");
   }
+  if (parsed.data.scimExternalId && parsed.data.scimExternalId !== existing.scimExternalId) {
+    const conflict = await prisma.user.findFirst({
+      where: {
+        tenantId: conn.tenantId,
+        scimExternalId: parsed.data.scimExternalId,
+        id: { not: id },
+      },
+      select: { id: true },
+    });
+    if (conflict) {
+      return scimError(409, "A user with this externalId already exists", "uniqueness");
+    }
+  }
   const user = await prisma.user.update({
     where: { id },
     data: {
       name: parsed.data.name,
       email: parsed.data.email,
       isActive: parsed.data.isActive,
+      scimExternalId: parsed.data.scimExternalId,
     },
     select: userSelect,
   });
   if (!parsed.data.isActive && existing.isActive) await revokeScimSessions(id);
+  await logSecurityEvent({
+    userId: id,
+    type: "SCIM_USER_UPDATED",
+    req,
+    metadata: { via: "scim", connectionId: conn.id, active: parsed.data.isActive },
+    tenantId: conn.tenantId,
+  });
   return scimResponse(toScimUser(user));
 }
 
@@ -117,11 +163,18 @@ export async function DELETE(req: Request, { params }: RouteContext) {
   const { id } = await params;
   const existing = await prisma.user.findFirst({
     where: { id, tenantId: conn.tenantId },
-    select: { id: true },
+    select: { id: true, email: true },
   });
   if (!existing) return scimError(404, "User not found");
 
   await deactivateScimUser(id);
+  await logSecurityEvent({
+    userId: id,
+    type: "SCIM_USER_DEPROVISIONED",
+    req,
+    metadata: { via: "scim", connectionId: conn.id, email: existing.email ?? null },
+    tenantId: conn.tenantId,
+  });
   const groups = await prisma.scimGroup.findMany({
     where: { tenantId: conn.tenantId, memberIds: { has: id } },
     select: { id: true, memberIds: true },

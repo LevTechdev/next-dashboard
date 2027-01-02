@@ -13,6 +13,7 @@ const {
   mockRequireAuth,
   mockGetTenantId,
   mockResolveUserTenantId,
+  mockQueueInvoiceEmail,
 } = vi.hoisted(() => {
   const stripe = {
     customers: { create: vi.fn() },
@@ -80,6 +81,7 @@ const {
     }),
     mockGetTenantId: vi.fn(() => "tenant-1"),
     mockResolveUserTenantId: vi.fn(),
+    mockQueueInvoiceEmail: vi.fn().mockResolvedValue({ queued: true }),
   };
 });
 
@@ -98,6 +100,9 @@ vi.mock("@/lib/stripe", () => ({
 vi.mock("@/lib/tenancy", () => ({
   getTenantId: mockGetTenantId,
   resolveUserTenantId: mockResolveUserTenantId,
+}));
+vi.mock("@/lib/invoice-email-delivery", () => ({
+  queueBillingInvoiceEmail: mockQueueInvoiceEmail,
 }));
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -368,6 +373,9 @@ describe("Billing Webhook", () => {
         }),
       }),
     );
+    expect(mockQueueInvoiceEmail).toHaveBeenCalledWith("inv-new", {
+      source: "stripe_checkout",
+    });
     expect(mockPrisma.auditLog.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({

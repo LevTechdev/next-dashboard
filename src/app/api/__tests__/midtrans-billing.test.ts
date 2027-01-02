@@ -11,6 +11,7 @@ const {
   mockMidtransConfigured,
   mockCreateSnapTransaction,
   mockVerifyMidtransSignature,
+  mockQueueInvoiceEmail,
   mockGetMidtransClientKey,
   mockGetMidtransSnapScriptUrl,
 } = vi.hoisted(() => {
@@ -84,6 +85,7 @@ const {
       redirect_url: "https://app.sandbox.midtrans.com/snap/v2/vtweb/xyz",
     }),
     mockVerifyMidtransSignature: vi.fn(() => true),
+    mockQueueInvoiceEmail: vi.fn().mockResolvedValue({ queued: true }),
     mockGetMidtransClientKey: vi.fn(() => "SB-Mid-client-test-key"),
     mockGetMidtransSnapScriptUrl: vi.fn(() => "https://app.sandbox.midtrans.com/snap/snap.js"),
   };
@@ -114,6 +116,9 @@ vi.mock("@/lib/stripe", () => ({
 }));
 
 vi.mock("@/lib/tenancy", () => ({ getTenantId: vi.fn(() => "tenant-1") }));
+vi.mock("@/lib/invoice-email-delivery", () => ({
+  queueBillingInvoiceEmail: mockQueueInvoiceEmail,
+}));
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Imports under test
@@ -301,6 +306,9 @@ describe("POST /api/billing/midtrans/webhook", () => {
       planId: "plan-pro",
     });
     expect(invoiceData.paidAt).toBeTruthy();
+    expect(mockQueueInvoiceEmail).toHaveBeenCalledWith("inv-1", {
+      source: "midtrans_settlement",
+    });
 
     expect(mockPrisma.auditLog.create).toHaveBeenCalled();
   });
@@ -374,6 +382,9 @@ describe("POST /api/billing/midtrans/webhook", () => {
       }),
     );
     expect(mockPrisma.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(mockQueueInvoiceEmail).toHaveBeenCalledWith("ledger-1", {
+      source: "midtrans_reconcile",
+    });
   });
 
   it("cancels the ledger when an abandoned order expires without payment", async () => {
