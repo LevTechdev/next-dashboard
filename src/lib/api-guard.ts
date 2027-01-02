@@ -4,6 +4,7 @@ import { verifyToken, getTokenFromRequest, getTokenFromCookie } from "@/lib/auth
 import { isTokenRevoked } from "@/lib/sessions";
 import { can, CRUD_PERMISSIONS, normalizeRole, type Role } from "@/lib/permissions";
 import { buildAbacContext, evaluateRule, type AbacRule } from "@/lib/abac";
+import { checkAdminMfa } from "@/lib/admin-mfa";
 
 type Action = "create" | "read" | "update" | "delete";
 
@@ -61,6 +62,11 @@ export async function requirePermission(
         response: NextResponse.json({ error: "Forbidden" }, { status: 403 }),
       };
     }
+  }
+
+  if (action !== "read") {
+    const mfaResponse = await checkAdminMfa(session);
+    if (mfaResponse) return { role, session, response: mfaResponse };
   }
 
   return { role, session, response: null };

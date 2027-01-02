@@ -66,6 +66,9 @@ model User {
   readinessSnapshots       RecoveryReadinessSnapshot[]
   tenantId                 String?
   tenant                   Tenant?                 @relation(fields: [tenantId], references: [id])
+  scimExternalId           String?
+
+  @@unique([tenantId, scimExternalId])
 }
 
 /// Workspace / organization boundary for app-layer multi-tenancy.
@@ -104,6 +107,7 @@ model SsoConnection {
   emailDomains String[] @default([]) // domains for IdP discovery by email
   verifiedEmailDomains String[] @default([]) // domains that passed the DNS TXT ownership check
   enforceSso  Boolean  @default(false) // require SSO sign-in for verified domains
+  sloUrl      String? // IdP Single Logout (SLO) endpoint URL
   scimEnabled Boolean  @default(false) // allow SCIM directory provisioning
   scimTokenHash String? @unique // SHA-256 of the per-tenant SCIM bearer token
   scimTokenHint String? // masked token hint shown in the settings panel

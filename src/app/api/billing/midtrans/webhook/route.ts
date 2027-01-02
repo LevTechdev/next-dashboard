@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { buildInvoiceSnapshot } from "@/lib/invoice-snapshot";
+import { queueBillingInvoiceEmail } from "@/lib/invoice-email-delivery";
 import { midtransConfigured, verifyMidtransSignature } from "@/lib/midtrans";
 
 export const runtime = "nodejs";
@@ -132,6 +133,7 @@ export async function POST(req: Request) {
             userId: ledger.userId,
           },
         });
+        await queueBillingInvoiceEmail(ledger.id, { source: "midtrans_reconcile" });
 
         return NextResponse.json({ received: true, reconciled: true, status: "ACTIVE" });
       }
@@ -170,7 +172,7 @@ export async function POST(req: Request) {
     });
     if (!existingPaid) {
       const amount = Number(grossAmount) || 0;
-      await prisma.invoice.create({
+      const createdInvoice = await prisma.invoice.create({
         data: {
           invoiceNumber: `INV-${Date.now()}`,
           planId: subscription.planId,
@@ -194,6 +196,9 @@ export async function POST(req: Request) {
           }),
         },
       });
+      if (createdInvoice?.id) {
+        await queueBillingInvoiceEmail(createdInvoice.id, { source: "midtrans_settlement" });
+      }
     }
 
     await prisma.auditLog.create({

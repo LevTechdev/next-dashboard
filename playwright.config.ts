@@ -39,16 +39,12 @@ export default defineConfig({
   // deterministic instead of load-dependent.
   workers: process.env.CI ? 1 : 2,
   reporter: [["list"], ["html", { open: "never" }]],
-  // 60s locally, 120s on CI: the local-runner job shares 2 workers on a
-  // 2-core GitHub runner, where fetch-gated waits (FETCH_GATED = 45s) plus
-  // argon2 login contention can exhaust a 60s test budget on cold routes —
-  // a class of red that never reproduces locally and isn't a product bug.
-  timeout: process.env.CI ? 120_000 : 60_000,
-  // 20s: under 2 workers, a cold auth POST on the shared dev server can take
-  // ~14s (first login after a seed triggers an argon2 rehash upgrade, plus
-  // concurrent advisory-lock waiters) — the old 10s default flaked on
-  // loginAs's toHaveURL and the register flow's toBeVisible.
-  expect: { timeout: 20_000 },
+  // 50s locally, 90s on CI: CI shards the suite into three jobs, so each
+  // runner handles a smaller slice and no longer needs a 2-minute budget.
+  timeout: process.env.CI ? 90_000 : 50_000,
+  // 15s: cold auth POSTs still get ample headroom without stretching every
+  // failed assertion wait to 20s.
+  expect: { timeout: 15_000 },
   use: {
     baseURL: `http://localhost:${e2ePort}`,
     trace: "on-first-retry",
@@ -64,7 +60,7 @@ export default defineConfig({
     command: process.env.E2E_PORT ? `npx next dev -p ${e2ePort}` : "npm run dev",
     url: `http://localhost:${e2ePort}`,
     reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
+    timeout: 90_000,
     // Extra env forwarded to the dev server: GOOGLE_TOKEN_URL / GOOGLE_USERINFO_URL
     // let the OAuth e2e spec point the callback route's outbound calls at a local
     // mock server (see e2e/google-oauth-provisioning.spec.ts).

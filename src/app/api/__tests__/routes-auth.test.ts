@@ -345,7 +345,13 @@ vi.mock("@/lib/saml", () => ({
   resolveConnectionByEmail: mockResolveConnectionByEmail,
   resolveConnectionByTenantSlug: mockResolveConnectionByTenantSlug,
   resolveEnforcedSsoForEmail: mockResolveEnforcedSso,
-  profileToIdentity: (p: any) => ({ email: p?.email, name: p?.name }),
+  buildSsoLogoutUrl: vi.fn().mockResolvedValue("https://idp.test/slo?SAMLRequest=req"),
+  profileToIdentity: (p: any) => ({
+    email: p?.email,
+    name: p?.name,
+    groups: p?.attributes?.groups ?? [],
+    role: p?.attributes?.role ?? null,
+  }),
   getOrigin: () => "http://localhost:3000",
 }));
 
@@ -2535,6 +2541,58 @@ describe("SAML ACS", () => {
       expect([302, 303]).toContain(res.status);
       expect(mockPrisma.user.create).not.toHaveBeenCalled();
       expect(mockCreateSession).toHaveBeenCalled();
+    });
+
+    it("maps a SAML role claim onto an existing user", async () => {
+      mockPrisma.ssoConnection.findUnique.mockResolvedValueOnce({
+        id: "conn-1",
+        enabled: true,
+        tenantId: "tenant-1",
+        entryPoint: "https://idp.example.com",
+        idpCert: "cert",
+        spIssuer: "next-dashboard",
+        name: "Acme SSO",
+      });
+      mockBuildSaml.mockReturnValueOnce({
+        validatePostResponseAsync: vi.fn().mockResolvedValue({
+          profile: {
+            email: "existing@test.com",
+            name: "Existing",
+            attributes: { groups: ["role:manager"], role: "MANAGER" },
+          },
+        }),
+      });
+      mockPrisma.user.findUnique.mockResolvedValueOnce({
+        id: "user-1",
+        email: "existing@test.com",
+        tenantId: "tenant-1",
+        isActive: true,
+        name: "Existing",
+        role: "STAFF",
+      });
+      mockPrisma.user.update.mockResolvedValueOnce({
+        id: "user-1",
+        email: "existing@test.com",
+        tenantId: "tenant-1",
+        isActive: true,
+        name: "Existing",
+        role: "MANAGER",
+      });
+
+      const res = await samlAcsRoutes.POST(
+        formDataRequest({ SAMLResponse: "response", RelayState: "conn-1" }),
+      );
+      expect([302, 303]).toContain(res.status);
+      expect(mockPrisma.user.update).toHaveBeenCalledWith({
+        where: { id: "user-1" },
+        data: { role: "MANAGER" },
+      });
+      expect(mockLogSecurityEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "SAML_LOGIN",
+          metadata: expect.objectContaining({ role: "MANAGER", groups: ["role:manager"] }),
+        }),
+      );
     });
 
     it("falls back to email prefix when name is missing in profile", async () => {

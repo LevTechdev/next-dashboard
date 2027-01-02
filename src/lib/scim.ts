@@ -3,6 +3,7 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
+import { roleForGroupName, ROLE_RANK } from "@/lib/group-roles";
 
 export const SCIM_CONTENT_TYPE = "application/scim+json; charset=utf-8";
 
@@ -137,6 +138,12 @@ export function scimActiveFromBody(body: unknown): boolean {
   return active !== false;
 }
 
+export function scimExternalIdFromBody(body: unknown): string | null {
+  if (!body || typeof body !== "object") return null;
+  const raw = (body as Record<string, unknown>).externalId;
+  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+}
+
 interface ScimUserLike {
   id: string;
   name: string;
@@ -144,6 +151,7 @@ interface ScimUserLike {
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
+  scimExternalId?: string | null;
 }
 
 export function toScimUser(user: ScimUserLike) {
@@ -153,6 +161,7 @@ export function toScimUser(user: ScimUserLike) {
   return {
     schemas: [SCIM_SCHEMAS.user],
     id: user.id,
+    ...(user.scimExternalId ? { externalId: user.scimExternalId } : {}),
     userName: user.email,
     displayName: user.name,
     name: {
@@ -169,6 +178,41 @@ export function toScimUser(user: ScimUserLike) {
       location: `/api/scim/v2/Users/${user.id}`,
     },
   };
+}
+
+/**
+ * Recompute roles for the given users from the role-mapped SCIM groups they
+ * belong to. Users in no mapped group fall back to the least-privileged STAFF
+ * role. Returns the affected user ids for logging/tests.
+ */
+export async function syncScimRolesForUsers(
+  tenantId: string,
+  userIds: string[],
+): Promise<string[]> {
+  const ids = [...new Set(userIds)].filter(Boolean);
+  if (ids.length === 0) return [];
+  const groups = await prisma.scimGroup.findMany({
+    where: { tenantId, memberIds: { hasSome: ids } },
+    select: { displayName: true, memberIds: true },
+  });
+  const mapped = groups
+    .map((group) => ({ role: roleForGroupName(group.displayName), memberIds: group.memberIds }))
+    .filter((group): group is { role: string; memberIds: string[] } => Boolean(group.role));
+  for (const id of ids) {
+    const roles = mapped.filter((group) => group.memberIds.includes(id)).map((group) => group.role);
+    const role = roles.sort((a, b) => (ROLE_RANK[b] ?? 0) - (ROLE_RANK[a] ?? 0))[0] ?? "STAFF";
+    await prisma.user.update({ where: { id }, data: { role } });
+  }
+  return ids;
+}
+
+export async function maybeSyncScimRolesForGroup(
+  tenantId: string,
+  groupNames: Array<string | null | undefined>,
+  userIds: string[],
+): Promise<string[]> {
+  if (!groupNames.some((name) => (name ? roleForGroupName(name) : null))) return [];
+  return syncScimRolesForUsers(tenantId, userIds);
 }
 
 export function toScimGroup(
@@ -264,8 +308,16 @@ export function parseMemberIds(value: unknown): string[] {
 
 export function applyUserPatchOps(
   body: unknown,
-  current: { name: string; email: string; isActive: boolean },
-): { data?: { name: string; email: string; isActive: boolean }; error?: string } {
+  current: {
+    name: string;
+    email: string;
+    isActive: boolean;
+    scimExternalId?: string | null;
+  },
+): {
+  data?: { name: string; email: string; isActive: boolean; scimExternalId: string | null };
+  error?: string;
+} {
   if (!body || typeof body !== "object") return { error: "Invalid PATCH body" };
   const record = body as Record<string, unknown>;
   const rawOps = Array.isArray(record.Operations)
@@ -281,6 +333,7 @@ export function applyUserPatchOps(
   let formattedName = current.name;
   let email = current.email;
   let isActive = current.isActive;
+  let externalId = current.scimExternalId ?? null;
 
   const setEmailValue = (raw: unknown): string | null | undefined => {
     if (raw === undefined) return undefined;
@@ -318,6 +371,12 @@ export function applyUserPatchOps(
     }
     if (typeof nested.displayName === "string" && nested.displayName.trim()) {
       formattedName = nested.displayName.trim();
+    }
+    if ("externalId" in nested) {
+      externalId =
+        typeof nested.externalId === "string" && nested.externalId.trim()
+          ? nested.externalId.trim()
+          : null;
     }
     return null;
   };
@@ -361,21 +420,26 @@ export function applyUserPatchOps(
       if (typeof value !== "string") return { error: "name.familyName must be a string" };
       familyName = value.trim();
       formattedName = [givenName, familyName].filter(Boolean).join(" ").trim() || formattedName;
-    } else if (path === "name.formatted" || path === "displayName") {
+    } else if (path === "displayName" || path === "name.formatted") {
       if (typeof value !== "string") return { error: `${path} must be a string` };
       formattedName = value.trim() || formattedName;
+    } else if (path === "externalId") {
+      if (opName === "remove") externalId = null;
+      else if (typeof value === "string") externalId = value.trim() || null;
+      else return { error: "externalId must be a string" };
     } else if (path === "name") {
       if (!applyNameObject(value)) return { error: "name must be an object" };
     } else if (path === "userName") {
       if (opName === "remove") return { error: "userName cannot be removed" };
       const next = setEmailValue(value);
       if (next === null) return { error: "userName must be a valid email address" };
-    } else if (path === "emails" || path === "emails.value") {
+    } else if (/^emails(?:\[[^\]]+\])?\.value$/i.test(path)) {
       if (opName === "remove") return { error: "emails cannot be removed" };
-      if (path === "emails.value") {
-        const next = setEmailValue(value);
-        if (next === null) return { error: "email must be a valid address" };
-      } else if (Array.isArray(value)) {
+      const next = setEmailValue(value);
+      if (next === null) return { error: "email must be a valid address" };
+    } else if (path === "emails") {
+      if (opName === "remove") return { error: "emails cannot be removed" };
+      if (Array.isArray(value)) {
         const primary = (value as Array<Record<string, unknown>>).find(
           (entry) => entry?.primary === true,
         );
@@ -393,7 +457,7 @@ export function applyUserPatchOps(
     }
   }
 
-  return { data: { name: formattedName, email, isActive } };
+  return { data: { name: formattedName, email, isActive, scimExternalId: externalId } };
 }
 
 export function applyGroupPatchOps(
@@ -467,10 +531,12 @@ export function applyGroupPatchOps(
         const removals = new Set(parseMemberIds(Array.isArray(value) ? value : [value]));
         memberIds = memberIds.filter((id) => !removals.has(id));
       }
-    } else if (opName === "remove") {
+    } else if (opName === "add" || opName === "remove") {
       const match = path.match(/^members\[value\s+eq\s+"([^"]+)"\]$/i);
-      if (match) {
+      if (match && opName === "remove") {
         memberIds = memberIds.filter((id) => id !== match[1]);
+      } else if (match && opName === "add") {
+        memberIds = [...new Set([...memberIds, match[1]])];
       } else {
         return { error: `Unsupported PATCH path: ${rawPath}` };
       }

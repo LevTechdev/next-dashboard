@@ -458,6 +458,31 @@ export async function resendLatestFailedOutboxEmail(): Promise<
 }
 
 /**
+ * Clone an existing outbox row into a fresh queued delivery. Used by the admin
+ * mail-health invoice history so an operator can resend a receipt with the
+ * same attachment and recipient without waiting for the scheduler.
+ */
+export async function requeueOutboxEmailById(
+  id: string,
+): Promise<{ status: "queued"; id: string; to: string; template: string } | { status: "none" }> {
+  const row = await prisma.emailOutbox.findUnique({ where: { id } });
+  if (!row) return { status: "none" };
+  const params =
+    row.params && typeof row.params === "object"
+      ? (row.params as Record<string, unknown>)
+      : undefined;
+  const created = await enqueueEmail({
+    to: row.to,
+    template: row.template as EmailTemplate,
+    params,
+    userId: row.userId,
+    tenantId: row.tenantId,
+    locale: row.locale,
+  });
+  return { status: "queued", id: created.id, to: row.to, template: row.template };
+}
+
+/**
  * Delivery health for the admin surface: how much mail is waiting, how much
  * has permanently failed, and whether anything has been stuck for long enough
  * that a human should look. `stuck` counts rows that exhausted their attempts

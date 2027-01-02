@@ -168,6 +168,80 @@ describe("runLeafOrphansDigest", () => {
     expect(history[0]).toMatchObject({ kind: "resend", recipients: 1, namedRows: 3 });
     expect(history[1]).toMatchObject({ kind: "scheduled", recipients: 1, namedRows: 3 });
   });
+
+  it("retries transient webhook failures, signs payloads, and sends Slack blocks", async () => {
+    const { createHmac } = await import("node:crypto");
+    seedWatermark(NAMED);
+    const previous = {
+      url: process.env.LEAF_ORPHANS_WEBHOOK_URL,
+      secret: process.env.LEAF_ORPHANS_WEBHOOK_SECRET,
+      attempts: process.env.LEAF_ORPHANS_WEBHOOK_ATTEMPTS,
+      base: process.env.LEAF_ORPHANS_WEBHOOK_RETRY_BASE_MS,
+      fetch: global.fetch,
+    };
+    const mockFetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 503 })
+      .mockResolvedValueOnce({ ok: true, status: 200 });
+    process.env.LEAF_ORPHANS_WEBHOOK_URL = "https://hooks.example.test/slack";
+    process.env.LEAF_ORPHANS_WEBHOOK_SECRET = "signing-secret";
+    process.env.LEAF_ORPHANS_WEBHOOK_ATTEMPTS = "2";
+    process.env.LEAF_ORPHANS_WEBHOOK_RETRY_BASE_MS = "0";
+    global.fetch = mockFetch as unknown as typeof fetch;
+    try {
+      const result = await mod.runLeafOrphansDigest({ force: true });
+      expect(result.webhook).toEqual({ sent: true });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      const init = mockFetch.mock.calls[0][1] as RequestInit;
+      const headers = init.headers as Record<string, string>;
+      const timestamp = headers["X-NextDashboard-Timestamp"];
+      expect(timestamp).toMatch(/^\d+$/);
+      const expected = createHmac("sha256", "signing-secret")
+        .update(`${timestamp}.${init.body}`)
+        .digest("hex");
+      expect(headers["X-NextDashboard-Signature"]).toBe(`sha256=${expected}`);
+      const payload = JSON.parse(String(init.body));
+      expect(payload.blocks[0]).toMatchObject({
+        type: "header",
+        text: { text: "Leaf-sync orphans need reconciliation" },
+      });
+      expect(payload.blocks[1].type).toBe("section");
+      const history = await mod.readLeafOrphansDigestHistory();
+      expect(history[0].webhookAttempts).toBe(2);
+      expect(history[0].channels.webhook).toBe(true);
+    } finally {
+      global.fetch = previous.fetch;
+      if (previous.url === undefined) delete process.env.LEAF_ORPHANS_WEBHOOK_URL;
+      else process.env.LEAF_ORPHANS_WEBHOOK_URL = previous.url;
+      if (previous.secret === undefined) delete process.env.LEAF_ORPHANS_WEBHOOK_SECRET;
+      else process.env.LEAF_ORPHANS_WEBHOOK_SECRET = previous.secret;
+      if (previous.attempts === undefined) delete process.env.LEAF_ORPHANS_WEBHOOK_ATTEMPTS;
+      else process.env.LEAF_ORPHANS_WEBHOOK_ATTEMPTS = previous.attempts;
+      if (previous.base === undefined) delete process.env.LEAF_ORPHANS_WEBHOOK_RETRY_BASE_MS;
+      else process.env.LEAF_ORPHANS_WEBHOOK_RETRY_BASE_MS = previous.base;
+    }
+  });
+
+  it("paginates digest history newest first", async () => {
+    const entries = [1, 2, 3].map((n) => ({
+      at: `2026-09-2${n}T10:00:00.000Z`,
+      day: `2026-09-2${n}`,
+      kind: "scheduled" as const,
+      recipients: 1,
+      namedRows: n,
+      channels: { email: 1, webhook: false },
+    }));
+    fs.mkdirSync(path.join(root, "data"), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, "data", "leaf-orphans-digest-sent.json"),
+      JSON.stringify({ history: entries }),
+    );
+    const first = await mod.readLeafOrphansDigestHistoryPage({ limit: 2, offset: 0 });
+    expect(first.total).toBe(3);
+    expect(first.entries.map((e) => e.day)).toEqual(["2026-09-23", "2026-09-22"]);
+    const second = await mod.readLeafOrphansDigestHistoryPage({ limit: 2, offset: 2 });
+    expect(second.entries.map((e) => e.day)).toEqual(["2026-09-21"]);
+  });
 });
 
 describe("digest helpers", () => {

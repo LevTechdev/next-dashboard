@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { logSecurityEvent } from "@/lib/security-events";
 import {
   authenticateScim,
   parseScimFilter,
@@ -7,6 +8,7 @@ import {
   scimActiveFromBody,
   scimEmailFromBody,
   scimError,
+  scimExternalIdFromBody,
   scimListResponse,
   scimNameFromBody,
   scimResponse,
@@ -21,6 +23,7 @@ const userSelect = {
   name: true,
   email: true,
   isActive: true,
+  scimExternalId: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.UserSelect;
@@ -37,19 +40,36 @@ export async function GET(req: Request) {
   if (rawFilter) {
     const filter = parseScimFilter(rawFilter);
     if (!filter) return scimError(400, "Malformed filter expression", "invalidFilter");
-    if (
-      (filter.attribute === "userName" || filter.attribute === "emails.value") &&
-      (filter.operator === "eq" || filter.operator === "co")
+    const value = filter.value;
+    const contains = {
+      [filter.operator === "sw" ? "startsWith" : "contains"]: value.toLowerCase(),
+      mode: "insensitive" as const,
+    };
+    if (filter.attribute === "id" && filter.operator === "eq") {
+      where = { ...where, id: value };
+    } else if (
+      filter.attribute === "externalId" &&
+      (filter.operator === "eq" || filter.operator === "co" || filter.operator === "sw")
     ) {
       where = {
         ...where,
-        email:
-          filter.operator === "eq"
-            ? filter.value.toLowerCase()
-            : { contains: filter.value.toLowerCase(), mode: "insensitive" },
+        scimExternalId: filter.operator === "eq" ? value : contains,
+      };
+    } else if (
+      (filter.attribute === "userName" || filter.attribute === "emails.value") &&
+      (filter.operator === "eq" || filter.operator === "co" || filter.operator === "sw")
+    ) {
+      where = {
+        ...where,
+        email: filter.operator === "eq" ? value.toLowerCase() : contains,
       };
     } else if (filter.attribute === "active" && filter.operator === "eq") {
-      where = { ...where, isActive: filter.value === "true" };
+      where = { ...where, isActive: value === "true" };
+    } else if (
+      (filter.attribute === "name.formatted" || filter.attribute === "displayName") &&
+      (filter.operator === "eq" || filter.operator === "co" || filter.operator === "sw")
+    ) {
+      where = { ...where, name: filter.operator === "eq" ? value : contains };
     } else {
       return scimError(400, `Unsupported filter: ${rawFilter}`, "invalidFilter");
     }
@@ -89,6 +109,16 @@ export async function POST(req: Request) {
   if (existing) {
     return scimError(409, "A user with this userName already exists", "uniqueness");
   }
+  const externalId = scimExternalIdFromBody(body);
+  if (externalId) {
+    const externalConflict = await prisma.user.findFirst({
+      where: { tenantId: conn.tenantId, scimExternalId: externalId },
+      select: { id: true },
+    });
+    if (externalConflict) {
+      return scimError(409, "A user with this externalId already exists", "uniqueness");
+    }
+  }
 
   const user = await prisma.user.create({
     data: {
@@ -99,8 +129,16 @@ export async function POST(req: Request) {
       isActive: scimActiveFromBody(body),
       emailVerified: new Date(),
       tenantId: conn.tenantId,
+      scimExternalId: externalId,
     },
     select: userSelect,
+  });
+  await logSecurityEvent({
+    userId: user.id,
+    type: "SCIM_USER_PROVISIONED",
+    req,
+    metadata: { via: "scim", connectionId: conn.id, email, externalId },
+    tenantId: conn.tenantId,
   });
   return scimResponse(toScimUser(user), 201, { Location: `/api/scim/v2/Users/${user.id}` });
 }

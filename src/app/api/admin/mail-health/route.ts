@@ -2,8 +2,13 @@ import { requireAuth } from "@/lib/api-guard";
 import { prisma } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { normalizeRole } from "@/lib/permissions";
+import { checkAdminMfa } from "@/lib/admin-mfa";
 import { describeMailConfiguration } from "@/lib/email";
-import { emailOutboxHealth, resendLatestFailedOutboxEmail } from "@/lib/email-outbox";
+import {
+  emailOutboxHealth,
+  requeueOutboxEmailById,
+  resendLatestFailedOutboxEmail,
+} from "@/lib/email-outbox";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +27,19 @@ export const dynamic = "force-dynamic";
  */
 
 const RECENT_FAILED_LIMIT = 8;
+const RECENT_INVOICES_LIMIT = 10;
+
+function attachmentFilenameFromParams(params: unknown): string | null {
+  if (!params || typeof params !== "object") return null;
+  const raw = (params as Record<string, unknown>).attachmentFilename;
+  return typeof raw === "string" && raw.trim() ? raw.trim() : null;
+}
+
+function hasAttachmentFromParams(params: unknown): boolean {
+  if (!params || typeof params !== "object") return false;
+  const raw = (params as Record<string, unknown>).attachmentBase64;
+  return typeof raw === "string" && raw.length > 0;
+}
 
 /**
  * POST: one-click resend of the most recent FAILED email (attempt budget
@@ -34,8 +52,20 @@ export async function POST(req: Request) {
   if (normalizeRole(session.user.role) !== "ADMIN") {
     return NextResponse.json({ error: "Unauthorized" }, { status: 403 });
   }
+  const mfaResponse = await checkAdminMfa(session);
+  if (mfaResponse) return mfaResponse;
 
   try {
+    const body = (await req.json().catch(() => ({}))) as { outboxId?: unknown };
+    const outboxId =
+      typeof body?.outboxId === "string" && body.outboxId.trim() ? body.outboxId.trim() : null;
+    if (outboxId) {
+      const result = await requeueOutboxEmailById(outboxId);
+      if (result.status === "none") {
+        return NextResponse.json({ error: "Email not found" }, { status: 404 });
+      }
+      return NextResponse.json(result);
+    }
     const result = await resendLatestFailedOutboxEmail();
     if (result.status === "none") {
       return NextResponse.json({ status: "none", message: "No failed email to resend." });
@@ -56,7 +86,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    const [config, health, recentFailed] = await Promise.all([
+    const [config, health, recentFailed, recentInvoiceEmails] = await Promise.all([
       Promise.resolve(describeMailConfiguration()),
       emailOutboxHealth(),
       prisma.emailOutbox.findMany({
@@ -71,7 +101,25 @@ export async function GET(req: Request) {
           maxAttempts: true,
           lastError: true,
           transport: true,
+          params: true,
           updatedAt: true,
+        },
+      }),
+      prisma.emailOutbox.findMany({
+        where: { template: "invoice" },
+        orderBy: { createdAt: "desc" },
+        take: RECENT_INVOICES_LIMIT,
+        select: {
+          id: true,
+          to: true,
+          status: true,
+          attempts: true,
+          maxAttempts: true,
+          lastError: true,
+          transport: true,
+          params: true,
+          createdAt: true,
+          sentAt: true,
         },
       }),
     ]);
@@ -95,7 +143,21 @@ export async function GET(req: Request) {
         maxAttempts: r.maxAttempts,
         lastError: r.lastError,
         transport: r.transport,
+        attachmentFilename: attachmentFilenameFromParams(r.params),
         at: r.updatedAt.toISOString(),
+      })),
+      recentInvoiceEmails: recentInvoiceEmails.map((r) => ({
+        id: r.id,
+        to: r.to,
+        status: r.status,
+        attempts: r.attempts,
+        maxAttempts: r.maxAttempts,
+        lastError: r.lastError,
+        transport: r.transport,
+        attachmentFilename: attachmentFilenameFromParams(r.params),
+        hasAttachment: hasAttachmentFromParams(r.params),
+        at: r.createdAt.toISOString(),
+        sentAt: r.sentAt ? r.sentAt.toISOString() : null,
       })),
       checkedAt: new Date().toISOString(),
     });

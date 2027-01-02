@@ -44,6 +44,7 @@ export interface LeafOrphansDigestHistoryEntry {
   recipients: number;
   namedRows: number;
   channels: { email: number; webhook: boolean };
+  webhookAttempts?: number;
   webhookReason?: string;
 }
 
@@ -80,23 +81,37 @@ export function digestTableLines(tables: Record<string, OrphanEntry>): string[] 
 
 /** The named refs an operator can act on, capped so one mega-report stays readable. */
 const MAX_SAMPLES = 12;
-const HISTORY_LIMIT = 25;
+const HISTORY_LIMIT = 200;
+const HistoryEntry = "leaf-orphans-digest-sent.json";
 
 function digestMarkerPath(): string {
-  return `${process.cwd()}/data/leaf-orphans-digest-sent.json`;
+  return `${process.cwd()}/data/${HistoryEntry}`;
 }
 
-/** Recent digest sends, newest first (the admin panel renders the first few). */
-export async function readLeafOrphansDigestHistory(): Promise<LeafOrphansDigestHistoryEntry[]> {
+/**
+ * Read a page of digest send history, newest first, plus the total count.
+ * Pagination keeps the admin panel light even after hundreds of daily sends.
+ */
+export async function readLeafOrphansDigestHistoryPage(
+  opts: { limit?: number; offset?: number } = {},
+): Promise<{ entries: LeafOrphansDigestHistoryEntry[]; total: number }> {
+  const limit = Math.min(50, Math.max(1, Math.floor(opts.limit ?? 10)));
+  const offset = Math.max(0, Math.floor(opts.offset ?? 0));
   const fs = await import("node:fs");
   try {
     const parsed = JSON.parse(fs.readFileSync(digestMarkerPath(), "utf-8")) as {
       history?: LeafOrphansDigestHistoryEntry[];
     };
-    return [...(parsed.history ?? [])].reverse().slice(0, 10);
+    const all = [...(parsed.history ?? [])].reverse();
+    return { entries: all.slice(offset, offset + limit), total: all.length };
   } catch {
-    return [];
+    return { entries: [], total: 0 };
   }
+}
+
+/** Recent digest sends, newest first (the admin panel renders the first few). */
+export async function readLeafOrphansDigestHistory(): Promise<LeafOrphansDigestHistoryEntry[]> {
+  return (await readLeafOrphansDigestHistoryPage({ limit: 10 })).entries;
 }
 
 async function recordDigestHistory(entry: LeafOrphansDigestHistoryEntry): Promise<void> {
@@ -122,40 +137,107 @@ async function recordDigestHistory(entry: LeafOrphansDigestHistoryEntry): Promis
   }
 }
 
-/** Push the digest to a Slack-compatible incoming webhook (if configured). */
+/**
+ * Push the digest to a Slack-compatible incoming webhook (if configured).
+ * Retries transient failures with backoff and signs the payload when
+ * LEAF_ORPHANS_WEBHOOK_SECRET is set (HMAC-SHA256 over "<timestamp>.<body>").
+ */
 export async function sendLeafOrphansWebhook(payload: {
   total: number;
   tables: string[];
   samples: string[];
   dashboardUrl?: string;
-}): Promise<{ sent: boolean; reason?: string }> {
+}): Promise<{ sent: boolean; reason?: string; attempts: number }> {
   const url = process.env.LEAF_ORPHANS_WEBHOOK_URL;
-  if (!url) return { sent: false, reason: "webhook not configured" };
-  const text = [
+  if (!url) return { sent: false, reason: "webhook not configured", attempts: 0 };
+  const rawAttempts = Number(process.env.LEAF_ORPHANS_WEBHOOK_ATTEMPTS ?? 3);
+  const attempts = Math.min(
+    5,
+    Math.max(1, Number.isFinite(rawAttempts) ? Math.floor(rawAttempts) : 3),
+  );
+  const rawBackoff = Number(process.env.LEAF_ORPHANS_WEBHOOK_RETRY_BASE_MS ?? 500);
+  const backoffBase = Math.min(5000, Math.max(0, Number.isFinite(rawBackoff) ? rawBackoff : 500));
+  const summaryLines = [
     `Leaf-sync orphans need reconciliation — ${payload.total} rows`,
     ...payload.tables,
+  ];
+  const text = [
+    ...summaryLines,
     ...(payload.samples.length ? [`Samples: ${payload.samples.join(", ")}`] : []),
     ...(payload.dashboardUrl ? [payload.dashboardUrl] : []),
   ].join("\n");
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text,
-        source: "next-dashboard",
-        total: payload.total,
-        tables: payload.tables,
-        samples: payload.samples,
-        ...(payload.dashboardUrl ? { dashboardUrl: payload.dashboardUrl } : {}),
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) return { sent: false, reason: `webhook returned HTTP ${res.status}` };
-    return { sent: true };
-  } catch (err) {
-    return { sent: false, reason: err instanceof Error ? err.message : String(err) };
+  const blocks = [
+    {
+      type: "header",
+      text: { type: "plain_text", text: "Leaf-sync orphans need reconciliation" },
+    },
+    {
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `*${payload.total} rows* cannot sync:\n${payload.tables.join("\n")}`,
+      },
+    },
+    ...(payload.samples.length
+      ? [
+          {
+            type: "context",
+            elements: [{ type: "mrkdwn", text: `Samples: ${payload.samples.join(", ")}` }],
+          },
+        ]
+      : []),
+    ...(payload.dashboardUrl
+      ? [
+          {
+            type: "context",
+            elements: [{ type: "mrkdwn", text: `<${payload.dashboardUrl}|Open admin panel>` }],
+          },
+        ]
+      : []),
+  ];
+  const body = JSON.stringify({
+    text,
+    blocks,
+    source: "next-dashboard",
+    total: payload.total,
+    tables: payload.tables,
+    samples: payload.samples,
+    ...(payload.dashboardUrl ? { dashboardUrl: payload.dashboardUrl } : {}),
+  });
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const secret = process.env.LEAF_ORPHANS_WEBHOOK_SECRET;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "X-NextDashboard-Timestamp": timestamp,
+  };
+  if (secret) {
+    const { createHmac } = await import("node:crypto");
+    headers["X-NextDashboard-Signature"] = `sha256=${createHmac("sha256", secret)
+      .update(`${timestamp}.${body}`)
+      .digest("hex")}`;
   }
+
+  let lastReason = "webhook delivery failed";
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers,
+        body,
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok) return { sent: true, attempts: attempt };
+      lastReason = `webhook returned HTTP ${res.status}`;
+      const retryable = res.status >= 500 || res.status === 408 || res.status === 429;
+      if (!retryable) return { sent: false, reason: lastReason, attempts: attempt };
+    } catch (err) {
+      lastReason = err instanceof Error ? err.message : String(err);
+    }
+    if (attempt < attempts && backoffBase > 0) {
+      await new Promise((resolve) => setTimeout(resolve, backoffBase * 2 ** (attempt - 1)));
+    }
+  }
+  return { sent: false, reason: lastReason, attempts };
 }
 
 export function digestSamples(tables: Record<string, OrphanEntry>): string[] {
@@ -257,6 +339,7 @@ export async function runLeafOrphansDigest(
     recipients: recipients.length,
     namedRows: summary.unacknowledgedSamples,
     channels: { email: recipients.length, webhook: webhook.sent },
+    webhookAttempts: webhook.attempts,
     ...(webhook.sent ? {} : { webhookReason: webhook.reason }),
   });
 
@@ -340,6 +423,7 @@ export async function resendLeafOrphansDigest(
     recipients: recipients.length,
     namedRows: summary.unacknowledgedSamples,
     channels: { email: recipients.length, webhook: webhook.sent },
+    webhookAttempts: webhook.attempts,
     ...(webhook.sent ? {} : { webhookReason: webhook.reason }),
   });
 
